@@ -17,8 +17,6 @@ version = "1.0.10"
 edition = "2021"
 authors = ["Nguyen Ngoc Tu <ngoctuct@gmail.com>", "FamShield Team"]
 license = "MIT"
-repository = "https://github.com/nntu/famshield-agent"
-homepage = "https://github.com/nntu/famshield-agent"
 
 [workspace.dependencies]
 # Serialization & Schema
@@ -34,7 +32,6 @@ async-nats = "0.51"
 futures-util = "0.3"
 arc-swap = "1.9"
 thiserror = "2.0"
-log = "0.4.35"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
@@ -72,7 +69,6 @@ famshield-core = { path = "agent/crates/core" }
 famshield-storage = { path = "agent/crates/storage" }
 famshield-dns = { path = "agent/crates/dns" }
 famshield-windows = { path = "agent/crates/windows" }
-famshield-session = { path = "agent/crates/session" }
 famshield-local-admin = { path = "agent/crates/local_admin" }
 famshield-service = { path = "agent/crates/service" }
 famshield-sync = { path = "agent/crates/sync" }
