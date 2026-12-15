@@ -15,7 +15,7 @@ Tất cả các thay đổi quan trọng của dự án **FamShield Windows Agen
 
 | Ngày | Phiên bản / Trạng thái | Tóm tắt nổi bật | Nhật ký chi tiết | Release Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **2026-12-15** | `[Unreleased]` | Mở port & truy cập Web Admin qua mạng nội bộ (LAN); Lịch ngắt mạng theo khung giờ & tuần | [2026-12-15.md](docs/changelog/2026-12-15.md) | — |
+| **2026-12-15** | `v1.0.11` | Mở port & truy cập Web Admin qua mạng nội bộ (LAN); Lịch ngắt mạng; Nâng cấp `windows 0.62`, Crypto/Random & Async/HTTP | [2026-12-15.md](docs/changelog/2026-12-15.md) | [v1.0.11.md](docs/releases/v1.0.11.md) |
 | **2026-11-14** | `v1.0.10` | Tối ưu DNS hot-path, blocklist/whitelist, thống kê domain/program, `AgentConfig`, `rust-embed 8.14` | [2026-11-14.md](docs/changelog/2026-11-14.md) | [v1.0.10.md](docs/releases/v1.0.10.md) |
 | **2026-11-06** | `v1.0.6` | Sửa quota app, Excel import, zero-panic, bỏ lazy-loading, tách SecurityTab & AuthorTab | [2026-11-06.md](docs/changelog/2026-11-06.md) | [v1.0.6.md](docs/releases/v1.0.6.md) |
 | **2026-10-31** | `v1.0.5`, `v1.0.4` | Tối ưu Inno Setup & Frontend, TanStack Table, `test.ps1`, ServiceWatcher, MachineGuid, `sysinfo` | [2026-10-31.md](docs/changelog/2026-10-31.md) | [v1.0.5.md](docs/releases/v1.0.5.md) · [v1.0.4.md](docs/releases/v1.0.4.md) |
