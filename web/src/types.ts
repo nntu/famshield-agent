@@ -41,6 +41,7 @@ export interface StatusResponse {
   rules_count: number;
   evidence_count: number;
   app_version?: string;
+  network_blocked_by_schedule?: boolean;
   system_info?: SystemInfo;
 }
 
@@ -529,4 +530,39 @@ export interface UpdateUrlResponse {
   message: string;
   server_url: string;
   version_check_url: string;
+}
+
+export type DayOfWeek = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export type NetworkScheduleMode = 'allow_only_in_windows' | 'block_only_in_windows';
+
+export interface NetworkScheduleWindow {
+  id: string;
+  label?: string | null;
+  days: DayOfWeek[];
+  start: string;
+  end: string;
+  enabled: boolean;
+}
+
+export interface NetworkScheduleConfig {
+  enabled: boolean;
+  mode: NetworkScheduleMode;
+  windows: NetworkScheduleWindow[];
+  block_dns?: boolean;
+  allow_lan?: boolean;
+  bypass_cloud?: boolean;
+  override_allow_until?: number | null;
+}
+
+export interface NetworkScheduleResponse {
+  success: boolean;
+  config: NetworkScheduleConfig;
+  should_block: boolean;
+  should_block_dns: boolean;
+  in_active_window: boolean;
+  override_active: boolean;
+  matched_window: NetworkScheduleWindow | null;
+  wfp_kill_switch_active: boolean;
+  local_time: string;
 }

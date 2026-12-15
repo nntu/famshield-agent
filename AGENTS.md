@@ -4,22 +4,25 @@ Tài liệu này định nghĩa các nguyên tắc và chỉ thị bắt buộc 
 
 ---
 
-## 1. Quy Tắc Bắt Buộc: Quản Lý CHANGELOG.md & Chi Tiết Phát Hành (Root Summary + Detailed Release Notes)
+## 1. Quy Tắc Bắt Buộc: Quản Lý Changelog Theo Ngày (`docs/changelog/`) & Chi Tiết Phát Hành
 
 > ⚠️ **QUY TẮC BẮT BUỘC (MANDATORY RULE):**  
-> Dự án áp dụng kiến trúc changelog 2 tầng nhằm tối ưu hoá trải nghiệm đọc, giữ gìn tài liệu kiến trúc chuyên sâu và bảo tồn token cho AI:
-> 1. **`CHANGELOG.md` (Root):** Đóng vai trò **Executive / User-Facing Summary** súc tích theo chuẩn [Keep a Changelog](https://keepachangelog.com/). Mỗi bản phát hành chính thức chỉ giữ lại 3–7 gạch đầu dòng nổi bật nhất và một liên kết trỏ tới file chi tiết kỹ thuật.
-> 2. **`docs/releases/vX.Y.Z.md`:** Chứa toàn bộ phân tích kỹ thuật chi tiết, schema migration, IPC framing, cờ biên dịch và danh sách tệp sửa đổi của phiên bản đó.
+> Dự án áp dụng kiến trúc changelog **3 tầng (Root Index + Daily Changelog + Release Notes)** nhằm bảo tồn lịch sử theo ngày, giữ gìn tài liệu kiến trúc chuyên sâu và tiết kiệm token ngữ cảnh cho AI:
+> 1. **`CHANGELOG.md` (Root):** Đóng vai trò **Mục lục tổng hợp (Daily Index)** gọn nhẹ, liên kết tới từng tệp theo ngày trong `docs/changelog/` và các bản phát hành trong `docs/releases/`.
+> 2. **`docs/changelog/YYYY-MM-DD.md`:** Lưu toàn bộ thay đổi chi tiết phát sinh trong ngày `YYYY-MM-DD` theo chuẩn [Keep a Changelog](https://keepachangelog.com/) (`### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`).
+> 3. **`docs/releases/vX.Y.Z.md`:** Chứa phân tích kỹ thuật chuyên sâu, schema migration, IPC framing, cờ biên dịch và danh sách tệp sửa đổi của phiên bản chính thức.
 >
 > ### Quy trình thực hiện dành cho AI Agent:
 > - **Trong quá trình phát triển (Vòng lặp Code / TDD):**  
->   Mỗi khi thực hiện thay đổi lớn (tính năng mới, refactor kiến trúc, nâng cấp bảo mật, thay đổi mạng/schema/telemetry), AI Agent ghi nhận thay đổi vào mục `## [Unreleased]` tại [CHANGELOG.md](CHANGELOG.md) theo các phân loại chuẩn (`### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`).
+>   Mỗi khi thực hiện thay đổi lớn (tính năng mới, refactor kiến trúc, nâng cấp bảo mật, thay đổi mạng/schema/telemetry):
+>   1. Tạo hoặc cập nhật tệp theo ngày hiện tại tại `docs/changelog/YYYY-MM-DD.md` dưới mục `## [Unreleased]`.
+>   2. Thêm hoặc cập nhật dòng tương ứng cho ngày `YYYY-MM-DD` trong bảng mục lục tại [CHANGELOG.md](CHANGELOG.md).
 > - **Khi đóng gói phiên bản chính thức (Release Cut):**  
->   1. Tạo tệp tài liệu kỹ thuật chi tiết tại `docs/releases/vX.Y.Z.md` (lưu lại toàn bộ mô tả chi tiết, hàm, struct, cấu hình liên quan).
->   2. Chuyển mục `## [Unreleased]` thành `## [X.Y.Z] - YYYY-MM-DD` tại [CHANGELOG.md](CHANGELOG.md).
->   3. Tinh gọn mục phiên bản trong `CHANGELOG.md` thành 3–7 bullet points trọng tâm và đính kèm liên kết:  
->      `> 📖 **Chi tiết kỹ thuật & mã nguồn thay đổi:** [docs/releases/vX.Y.Z.md](docs/releases/vX.Y.Z.md)`
-> - **Tuyệt đối không xóa lịch sử** các phiên bản cũ đã có trong CHANGELOG hoặc trong `docs/releases/`.
+>   1. Tạo tệp tài liệu kỹ thuật chi tiết tại `docs/releases/vX.Y.Z.md`.
+>   2. Trong `docs/changelog/YYYY-MM-DD.md` của ngày phát hành, chuyển `## [Unreleased]` thành `## [X.Y.Z] - YYYY-MM-DD` và đính kèm liên kết:  
+>      `> 📖 **Chi tiết kỹ thuật & mã nguồn thay đổi:** [`docs/releases/vX.Y.Z.md`](../releases/vX.Y.Z.md)`
+>   3. Cập nhật cột `Phiên bản / Trạng thái` và `Release Notes` tại [CHANGELOG.md](CHANGELOG.md).
+> - **Tuyệt đối không xóa lịch sử** các tệp ngày cũ trong `docs/changelog/` hoặc trong `docs/releases/`.
 
 ---
 

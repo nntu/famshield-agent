@@ -2000,3 +2000,144 @@ async fn test_cloud_policy_and_category_domains_api() {
         "adult-blocklist.txt"
     );
 }
+
+#[tokio::test]
+async fn test_api_network_schedule_crud_and_validation() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use famshield_local_admin::{LocalAdminServer, LocalAdminService};
+    use famshield_storage::StorageEngine;
+    use http_body_util::BodyExt;
+    use serde_json::Value;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let storage = StorageEngine::in_memory().unwrap();
+    let svc = Arc::new(LocalAdminService::new(storage));
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let server = LocalAdminServer::new(svc, None).with_network_schedule_notify(notify);
+    let token = server.create_session_token().await;
+
+    // 1. Default schedule is disabled
+    let res = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri("/api/network/schedule")
+                .header("X-FamShield-Token", &token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["config"]["enabled"], false);
+    assert_eq!(json["should_block"], false);
+
+    // 2. Reject invalid window (empty days)
+    let bad_payload = serde_json::json!({
+        "enabled": true,
+        "mode": "allow_only_in_windows",
+        "windows": [{
+            "id": "w1",
+            "label": "Bad",
+            "days": [],
+            "start": "08:00",
+            "end": "10:00",
+            "enabled": true
+        }]
+    });
+    let res = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/network/schedule")
+                .header("X-FamShield-Token", &token)
+                .header("Content-Type", "application/json")
+                .body(Body::from(bad_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Save valid weekly schedule in allow_only_in_windows mode
+    let valid_payload = serde_json::json!({
+        "enabled": true,
+        "mode": "allow_only_in_windows",
+        "windows": [{
+            "id": "w1",
+            "label": "Cuối tuần",
+            "days": ["sat", "sun"],
+            "start": "09:00",
+            "end": "11:00",
+            "enabled": true
+        }]
+    });
+    let res = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/network/schedule")
+                .header("X-FamShield-Token", &token)
+                .header("Content-Type", "application/json")
+                .body(Body::from(valid_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["success"], true);
+    assert_eq!(json["config"]["enabled"], true);
+    assert_eq!(json["config"]["mode"], "allow_only_in_windows");
+    assert_eq!(json["config"]["windows"][0]["days"][0], "sat");
+    assert_eq!(json["config"]["block_dns"], true);
+    assert_eq!(json["config"]["allow_lan"], true);
+    assert_eq!(json["config"]["bypass_cloud"], true);
+
+    // 4. Temporary override (+15 minutes)
+    let res = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/network/schedule/override")
+                .header("X-FamShield-Token", &token)
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::json!({ "minutes": 15 }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["override_active"], true);
+    assert_eq!(json["should_block"], false);
+    assert_eq!(json["should_block_dns"], false);
+
+    // 5. Cancel override (minutes = 0)
+    let res = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/network/schedule/override")
+                .header("X-FamShield-Token", &token)
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::json!({ "minutes": 0 }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["override_active"], false);
+}

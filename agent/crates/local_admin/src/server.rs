@@ -14,6 +14,7 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use rand::RngCore;
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex};
 use tracing::{info, warn};
@@ -26,6 +27,8 @@ pub type TempAuthTokensMap = Arc<Mutex<HashMap<String, (DateTime<Utc>, String)>>
 
 pub type PendingTotpSetupState = Arc<Mutex<Option<(String, Vec<String>, DateTime<Utc>)>>>;
 
+pub type LoginRateLimitMap = Arc<Mutex<HashMap<IpAddr, (u32, Option<DateTime<Utc>>)>>>;
+
 #[derive(Clone)]
 pub struct ServerState {
     pub service: Arc<LocalAdminService>,
@@ -35,8 +38,11 @@ pub struct ServerState {
     pub sessions: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
     pub temp_auth_tokens: TempAuthTokensMap,
     pub pending_totp_setup: PendingTotpSetupState,
+    pub login_rate_limits: LoginRateLimitMap,
     pub active_app: Arc<Mutex<String>>,
     pub is_terminating: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub network_schedule_notify: Option<Arc<tokio::sync::Notify>>,
+    pub network_blocked_by_schedule: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct LocalAdminServer {
@@ -57,10 +63,23 @@ impl LocalAdminServer {
                 sessions: Arc::new(Mutex::new(HashMap::new())),
                 temp_auth_tokens: Arc::new(Mutex::new(HashMap::new())),
                 pending_totp_setup: Arc::new(Mutex::new(None)),
+                login_rate_limits: Arc::new(Mutex::new(HashMap::new())),
                 active_app: Arc::new(Mutex::new("Roblox.exe".to_string())),
                 is_terminating: None,
+                network_schedule_notify: None,
+                network_blocked_by_schedule: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
         }
+    }
+
+    pub fn with_network_schedule_notify(mut self, notify: Arc<tokio::sync::Notify>) -> Self {
+        self.state.network_schedule_notify = Some(notify);
+        self
+    }
+
+    pub fn with_network_blocked_flag(mut self, flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.state.network_blocked_by_schedule = flag;
+        self
     }
 
     pub fn with_terminating_flag(mut self, flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
@@ -210,6 +229,14 @@ impl LocalAdminServer {
                 "/api/settings/silent-mode",
                 get(handle_get_silent_mode).post(handle_set_silent_mode),
             )
+            .route(
+                "/api/settings/lan-access",
+                get(handle_get_lan_access).post(handle_set_lan_access),
+            )
+            .route(
+                "/api/system/network/set-private",
+                post(handle_set_network_private),
+            )
             .route("/api/backup/export", get(handle_export_backup))
             .route("/api/backup/restore", post(handle_restore_backup))
             .route("/api/cloud/enroll", post(handle_cloud_enroll))
@@ -245,6 +272,14 @@ impl LocalAdminServer {
                 "/api/dns/config",
                 get(handle_get_dns_config).post(handle_set_dns_config),
             )
+            .route(
+                "/api/network/schedule",
+                get(handle_get_network_schedule).post(handle_set_network_schedule),
+            )
+            .route(
+                "/api/network/schedule/override",
+                post(handle_set_network_schedule_override),
+            )
             .route("/api/dns/cache/flush", post(handle_flush_dns_cache))
             .route("/api/system/info", get(handle_get_system_info))
             .fallback(handle_fallback)
@@ -278,11 +313,15 @@ impl LocalAdminServer {
                     bind_addr, e
                 );
 
+                let bind_host = bind_addr
+                    .rsplit_once(':')
+                    .map(|(h, _)| h)
+                    .unwrap_or("127.0.0.1");
                 let fallback_ports = [38123, 18123, 28123, 48123];
                 let mut bound = None;
 
                 for &port in &fallback_ports {
-                    let fallback_addr = format!("127.0.0.1:{}", port);
+                    let fallback_addr = format!("{}:{}", bind_host, port);
                     if let Ok(l) = tokio::net::TcpListener::bind(&fallback_addr).await {
                         info!(
                             "Successfully bound Local Admin server to fallback {}",
@@ -315,12 +354,15 @@ impl LocalAdminServer {
             local_addr
         );
 
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_rx.recv().await;
-                info!("Local Admin Web Server shutting down gracefully");
-            })
-            .await?;
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.recv().await;
+            info!("Local Admin Web Server shutting down gracefully");
+        })
+        .await?;
 
         Ok(())
     }

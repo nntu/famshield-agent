@@ -1,23 +1,83 @@
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, Extension, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
 };
 use chrono::{Duration, Utc};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tracing::warn;
 
 use crate::server::types::*;
 use crate::server::ServerState;
 use crate::server::{check_auth, extract_token, generate_token};
 
+const MAX_FAILED_AUTH_ATTEMPTS: u32 = 5;
+const AUTH_LOCKOUT_SECONDS: i64 = 60;
+
+fn client_ip(connect_info: Option<Extension<ConnectInfo<SocketAddr>>>) -> IpAddr {
+    connect_info
+        .map(|Extension(ConnectInfo(addr))| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+}
+
+async fn check_ip_rate_limit(state: &ServerState, ip: IpAddr) -> Option<i64> {
+    let mut map = state.login_rate_limits.lock().await;
+    let now = Utc::now();
+    if let Some((_, Some(locked_until))) = map.get(&ip) {
+        if *locked_until > now {
+            return Some((*locked_until - now).num_seconds().max(1));
+        }
+        map.remove(&ip);
+    }
+    None
+}
+
+async fn record_auth_failure(state: &ServerState, ip: IpAddr) {
+    let mut map = state.login_rate_limits.lock().await;
+    let entry = map.entry(ip).or_insert((0, None));
+    entry.0 += 1;
+    if entry.0 >= MAX_FAILED_AUTH_ATTEMPTS {
+        entry.1 = Some(Utc::now() + Duration::seconds(AUTH_LOCKOUT_SECONDS));
+        warn!(
+            "Rate-limited LAN/local auth from {} after {} failed attempts",
+            ip, entry.0
+        );
+    }
+}
+
+async fn clear_auth_failures(state: &ServerState, ip: IpAddr) {
+    state.login_rate_limits.lock().await.remove(&ip);
+}
+
 pub(crate) async fn handle_login(
     State(state): State<ServerState>,
-
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<LoginRequest>,
 ) -> impl IntoResponse {
+    let ip = client_ip(connect_info);
+    if let Some(retry_secs) = check_ip_rate_limit(&state, ip).await {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(LoginResponse {
+                success: false,
+                token: None,
+                expires_at: None,
+                requires_totp: None,
+                temp_auth_token: None,
+                message: None,
+                error: Some(format!(
+                    "Quá nhiều lần thử đăng nhập sai. Vui lòng thử lại sau {} giây.",
+                    retry_secs
+                )),
+            }),
+        )
+            .into_response();
+    }
+
     match state.service.authenticate_storage(&req.pin) {
         Ok(valid) if valid => {
+            clear_auth_failures(&state, ip).await;
             // Check if Parent 2FA TOTP is enabled
 
             let totp_cfg = state
@@ -107,25 +167,28 @@ pub(crate) async fn handle_login(
             (StatusCode::OK, [(header::SET_COOKIE, cookie_val)], body).into_response()
         }
 
-        Ok(_) => (
-            StatusCode::UNAUTHORIZED,
-            Json(LoginResponse {
-                success: false,
+        Ok(_) => {
+            record_auth_failure(&state, ip).await;
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(LoginResponse {
+                    success: false,
 
-                token: None,
+                    token: None,
 
-                expires_at: None,
+                    expires_at: None,
 
-                requires_totp: None,
+                    requires_totp: None,
 
-                temp_auth_token: None,
+                    temp_auth_token: None,
 
-                message: None,
+                    message: None,
 
-                error: Some("Mã Master PIN không chính xác (Invalid Master PIN)".to_string()),
-            }),
-        )
-            .into_response(),
+                    error: Some("Mã Master PIN không chính xác (Invalid Master PIN)".to_string()),
+                }),
+            )
+                .into_response()
+        }
 
         Err(e) => {
             warn!("Master PIN authentication error: {}", e);
@@ -155,9 +218,28 @@ pub(crate) async fn handle_login(
 
 pub(crate) async fn handle_login_totp(
     State(state): State<ServerState>,
-
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<TotpLoginRequest>,
 ) -> impl IntoResponse {
+    let ip = client_ip(connect_info);
+    if let Some(retry_secs) = check_ip_rate_limit(&state, ip).await {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(LoginResponse {
+                success: false,
+                token: None,
+                expires_at: None,
+                requires_totp: None,
+                temp_auth_token: None,
+                message: None,
+                error: Some(format!(
+                    "Quá nhiều lần thử OTP sai. Vui lòng thử lại sau {} giây.",
+                    retry_secs
+                )),
+            }),
+        )
+            .into_response();
+    }
     let now = Utc::now();
 
     // 1. Verify temp_auth_token
@@ -287,6 +369,7 @@ pub(crate) async fn handle_login_totp(
     }
 
     if !verified {
+        record_auth_failure(&state, ip).await;
         return (
             StatusCode::UNAUTHORIZED,
             Json(LoginResponse {
@@ -309,6 +392,7 @@ pub(crate) async fn handle_login_totp(
     }
 
     // 3. Consume temp_auth_token and issue formal session token
+    clear_auth_failures(&state, ip).await;
 
     state
         .temp_auth_tokens

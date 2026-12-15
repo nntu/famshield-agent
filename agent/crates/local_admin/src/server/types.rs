@@ -101,6 +101,9 @@ pub struct StatusResponse {
     #[serde(default)]
     pub nats_status: String,
 
+    #[serde(default)]
+    pub network_blocked_by_schedule: bool,
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_info: Option<famshield_windows::SystemInfo>,
 }

@@ -519,4 +519,24 @@ impl LocalAdminService {
     pub fn clear_errors(&self) -> Result<usize, LocalAdminError> {
         Ok(self.storage.clear_errors()?)
     }
+
+    pub fn get_network_schedule(&self) -> famshield_core::network_schedule::NetworkScheduleConfig {
+        self.storage
+            .get_meta("network_schedule")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn set_network_schedule(
+        &self,
+        config: &famshield_core::network_schedule::NetworkScheduleConfig,
+    ) -> Result<(), LocalAdminError> {
+        config.validate().map_err(LocalAdminError::PolicyInvalid)?;
+        let json = serde_json::to_string(config)
+            .map_err(|e| LocalAdminError::PolicyInvalid(e.to_string()))?;
+        self.storage.set_meta("network_schedule", &json)?;
+        Ok(())
+    }
 }

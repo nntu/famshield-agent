@@ -1,10 +1,11 @@
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, Extension, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
 };
 use chrono::{Duration, Utc};
+use std::net::SocketAddr;
 use tracing::{info, warn};
 
 use super::dns::CaptureBlurPayload;
@@ -494,9 +495,22 @@ pub(crate) async fn handle_setup_status(State(state): State<ServerState>) -> imp
 
 pub(crate) async fn handle_setup_initialize(
     State(state): State<ServerState>,
-
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<InitializeSetupRequest>,
 ) -> impl IntoResponse {
+    if let Some(Extension(ConnectInfo(addr))) = connect_info {
+        if !addr.ip().is_loopback() {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Thiết lập Master PIN lần đầu chỉ được phép thực hiện trực tiếp trên máy này (localhost)."
+                })),
+            )
+                .into_response();
+        }
+    }
+
     if state.service.is_configured() {
         return (
             StatusCode::BAD_REQUEST,
@@ -970,5 +984,417 @@ pub(crate) async fn handle_set_capture_blur(
 
         "message": format!("Đã lưu cài đặt làm mờ ảnh chụp màn hình: {}", mode)
 
+    })))
+}
+
+pub(crate) async fn handle_get_network_schedule(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Unauthorized"})),
+        ));
+    }
+
+    let config = state.service.get_network_schedule();
+    let now = chrono::Local::now();
+    let eval = famshield_core::network_schedule::evaluate_network_schedule(&config, now);
+    let wfp_active = state
+        .network_blocked_by_schedule
+        .load(std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "config": config,
+        "should_block": eval.should_block,
+        "should_block_dns": eval.should_block_dns,
+        "in_active_window": eval.in_active_window,
+        "override_active": eval.override_active,
+        "matched_window": eval.matched_window,
+        "wfp_kill_switch_active": wfp_active,
+        "local_time": now.format("%H:%M:%S").to_string(),
+    })))
+}
+
+pub(crate) async fn handle_set_network_schedule(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(config): Json<famshield_core::network_schedule::NetworkScheduleConfig>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Unauthorized"})),
+        ));
+    }
+
+    if let Err(err_msg) = state.service.set_network_schedule(&config) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err_msg.to_string() })),
+        ));
+    }
+
+    if let Some(notify) = &state.network_schedule_notify {
+        notify.notify_one();
+    }
+
+    let now = chrono::Local::now();
+    let eval = famshield_core::network_schedule::evaluate_network_schedule(&config, now);
+    let wfp_active = state
+        .network_blocked_by_schedule
+        .load(std::sync::atomic::Ordering::Relaxed);
+
+    info!(
+        "Updated network schedule (enabled={}, mode={:?}, windows={}, should_block={}, block_dns={}, allow_lan={}, bypass_cloud={})",
+        config.enabled,
+        config.mode,
+        config.windows.len(),
+        eval.should_block,
+        config.block_dns,
+        config.allow_lan,
+        config.bypass_cloud
+    );
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "config": config,
+        "should_block": eval.should_block,
+        "should_block_dns": eval.should_block_dns,
+        "in_active_window": eval.in_active_window,
+        "override_active": eval.override_active,
+        "matched_window": eval.matched_window,
+        "wfp_kill_switch_active": wfp_active,
+        "local_time": now.format("%H:%M:%S").to_string(),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct NetworkScheduleOverrideRequest {
+    pub minutes: u32,
+}
+
+pub(crate) async fn handle_set_network_schedule_override(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(req): Json<NetworkScheduleOverrideRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Unauthorized"})),
+        ));
+    }
+
+    if req.minutes > 1440 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Thời gian mở tạm tối đa 1440 phút (24 giờ)" })),
+        ));
+    }
+
+    let mut config = state.service.get_network_schedule();
+    let now = chrono::Local::now();
+    config.override_allow_until = if req.minutes == 0 {
+        None
+    } else {
+        Some(now.timestamp() + (req.minutes as i64) * 60)
+    };
+
+    if let Err(err_msg) = state.service.set_network_schedule(&config) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err_msg.to_string() })),
+        ));
+    }
+
+    if let Some(notify) = &state.network_schedule_notify {
+        notify.notify_one();
+    }
+
+    let eval = famshield_core::network_schedule::evaluate_network_schedule(&config, now);
+    let wfp_active = state
+        .network_blocked_by_schedule
+        .load(std::sync::atomic::Ordering::Relaxed);
+
+    info!(
+        "Updated network schedule temporary override: minutes={}, override_active={}",
+        req.minutes, eval.override_active
+    );
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "config": config,
+        "should_block": eval.should_block,
+        "should_block_dns": eval.should_block_dns,
+        "in_active_window": eval.in_active_window,
+        "override_active": eval.override_active,
+        "matched_window": eval.matched_window,
+        "wfp_kill_switch_active": wfp_active,
+        "local_time": now.format("%H:%M:%S").to_string(),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SetLanAccessRequest {
+    pub allow_lan: bool,
+}
+
+fn read_active_admin_port() -> u16 {
+    let port_file = std::env::var("ProgramData")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("FamShield")
+        .join("admin_port.txt");
+    std::fs::read_to_string(port_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(38123)
+}
+
+#[cfg(windows)]
+fn get_lan_ipv4_addresses() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -ExpandProperty IPAddress",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let mut ips = Vec::new();
+    if let Ok(out) = output {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                let ip = line.trim();
+                if !ip.is_empty() && !ips.contains(&ip.to_string()) {
+                    ips.push(ip.to_string());
+                }
+            }
+        }
+    }
+    if ips.is_empty() {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect("8.8.8.8:80").is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    let ip = addr.ip().to_string();
+                    if ip != "127.0.0.1" && ip != "0.0.0.0" {
+                        ips.push(ip);
+                    }
+                }
+            }
+        }
+    }
+    ips
+}
+
+#[cfg(not(windows))]
+fn get_lan_ipv4_addresses() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn get_public_network_profiles() -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | Select-Object -ExpandProperty Name",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let mut names = Vec::new();
+    if let Ok(out) = output {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let name = line.trim();
+                if !name.is_empty() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+#[cfg(not(windows))]
+fn get_public_network_profiles() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn sync_lan_firewall_rule(allow_lan: bool) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const RULE_NAME: &str = "FamShield Local Admin (LAN)";
+
+    let _ = std::process::Command::new("netsh")
+        .args([
+            "advfirewall",
+            "firewall",
+            "delete",
+            "rule",
+            &format!("name={}", RULE_NAME),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    if allow_lan {
+        let exe_path = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut args = vec![
+            "advfirewall".to_string(),
+            "firewall".to_string(),
+            "add".to_string(),
+            "rule".to_string(),
+            format!("name={}", RULE_NAME),
+            "dir=in".to_string(),
+            "action=allow".to_string(),
+            "protocol=TCP".to_string(),
+            "localport=38123,18123,28123,48123".to_string(),
+            "profile=private,domain".to_string(),
+            "remoteip=localsubnet".to_string(),
+        ];
+        if exe_path.to_lowercase().ends_with("famshield-service.exe") {
+            args.push(format!("program={}", exe_path));
+        }
+        let _ = std::process::Command::new("netsh")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+#[cfg(not(windows))]
+fn sync_lan_firewall_rule(_allow_lan: bool) {}
+
+pub(crate) async fn handle_get_lan_access(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let allow_lan = state
+        .service
+        .storage()
+        .get_meta("admin_allow_lan")
+        .ok()
+        .flatten()
+        .map(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+        .unwrap_or(state.service.config().admin_allow_lan);
+
+    let active_port = read_active_admin_port();
+    let lan_ips = get_lan_ipv4_addresses();
+    let lan_urls: Vec<String> = lan_ips
+        .iter()
+        .map(|ip| format!("http://{}:{}", ip, active_port))
+        .collect();
+    let public_profiles = get_public_network_profiles();
+
+    Ok(Json(serde_json::json!({
+        "allow_lan": allow_lan,
+        "active_port": active_port,
+        "lan_ips": lan_ips,
+        "lan_urls": lan_urls,
+        "public_profiles": public_profiles,
+    })))
+}
+
+pub(crate) async fn handle_set_lan_access(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(req): Json<SetLanAccessRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Unauthorized" })),
+        ));
+    }
+
+    if let Err(e) = state.service.storage().set_meta(
+        "admin_allow_lan",
+        if req.allow_lan { "true" } else { "false" },
+    ) {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Failed to save setting: {}", e) })),
+        ));
+    }
+
+    sync_lan_firewall_rule(req.allow_lan);
+    info!("Updated admin_allow_lan = {}", req.allow_lan);
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "allow_lan": req.allow_lan,
+        "restart_required": true,
+    })))
+}
+
+pub(crate) async fn handle_set_network_private(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Unauthorized" })),
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let output = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | Set-NetConnectionProfile -NetworkCategory Private",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        if let Err(e) = output {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(
+                    serde_json::json!({ "error": format!("Không thể chuyển mạng sang Private: {}", e) }),
+                ),
+            ));
+        }
+    }
+
+    let remaining_public = get_public_network_profiles();
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "public_profiles": remaining_public,
     })))
 }

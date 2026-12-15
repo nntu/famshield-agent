@@ -82,6 +82,14 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
   return response.json();
 }
 
+export interface LanAccessStatus {
+  allow_lan: boolean;
+  active_port: number;
+  lan_ips: string[];
+  lan_urls: string[];
+  public_profiles: string[];
+}
+
 export const api = {
   async verifyAuth(): Promise<boolean> {
     if (!sessionToken) return false;
@@ -471,6 +479,24 @@ export const api = {
     });
   },
 
+  async getLanAccess(): Promise<LanAccessStatus> {
+    return apiRequest<LanAccessStatus>('/api/settings/lan-access');
+  },
+
+  async setLanAccess(allowLan: boolean): Promise<{ success: boolean; allow_lan: boolean; restart_required: boolean }> {
+    return apiRequest('/api/settings/lan-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allow_lan: allowLan }),
+    });
+  },
+
+  async setNetworkPrivate(): Promise<{ success: boolean; public_profiles: string[] }> {
+    return apiRequest('/api/system/network/set-private', {
+      method: 'POST',
+    });
+  },
+
   async exportBackup(): Promise<BackupPayload> {
     return apiRequest<BackupPayload>('/api/backup/export');
   },
@@ -705,6 +731,30 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ blur_mode }),
+    });
+  },
+
+  async getNetworkSchedule(): Promise<import('./types').NetworkScheduleResponse> {
+    return apiRequest('/api/network/schedule');
+  },
+
+  async saveNetworkSchedule(
+    config: import('./types').NetworkScheduleConfig
+  ): Promise<import('./types').NetworkScheduleResponse> {
+    return apiRequest('/api/network/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+  },
+
+  async setNetworkScheduleOverride(
+    minutes: number
+  ): Promise<import('./types').NetworkScheduleResponse> {
+    return apiRequest('/api/network/schedule/override', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minutes }),
     });
   },
 };

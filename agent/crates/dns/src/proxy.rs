@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 use tokio::net::UdpSocket;
 use tokio::sync::{Mutex, Notify};
@@ -122,6 +122,8 @@ pub struct DnsProxy {
     in_flight: InFlightMap,
     program_lookup: PortProgramLookup,
     stats: Arc<DnsStats>,
+    kill_switch: Arc<AtomicBool>,
+    kill_switch_bypass_domains: Arc<RwLock<Vec<String>>>,
 }
 
 impl DnsProxy {
@@ -142,7 +144,33 @@ impl DnsProxy {
             in_flight: Arc::new(Mutex::new(HashMap::new())),
             program_lookup: PortProgramLookup::new(),
             stats: Arc::new(DnsStats::default()),
+            kill_switch: Arc::new(AtomicBool::new(false)),
+            kill_switch_bypass_domains: Arc::new(RwLock::new(Vec::new())),
         }
+    }
+
+    pub fn with_kill_switch(mut self, kill_switch: Arc<AtomicBool>) -> Self {
+        self.kill_switch = kill_switch;
+        self
+    }
+
+    pub fn with_kill_switch_bypass_domains(
+        mut self,
+        bypass_domains: Arc<RwLock<Vec<String>>>,
+    ) -> Self {
+        self.kill_switch_bypass_domains = bypass_domains;
+        self
+    }
+
+    pub fn is_kill_switch_bypassed(qname: &str, bypass_domains: &[String]) -> bool {
+        let lower = qname.trim().trim_end_matches('.').to_ascii_lowercase();
+        if lower == "localhost" || lower.ends_with(".localhost") {
+            return true;
+        }
+        bypass_domains.iter().any(|d| {
+            let norm = d.trim().trim_end_matches('.').to_ascii_lowercase();
+            !norm.is_empty() && (lower == norm || lower.ends_with(&format!(".{}", norm)))
+        })
     }
 
     pub fn stats(&self) -> DnsStatsSnapshot {
@@ -392,6 +420,8 @@ impl DnsProxy {
             let in_flight = self.in_flight.clone();
             let program_lookup = self.program_lookup.clone();
             let stats = self.stats.clone();
+            let kill_switch = self.kill_switch.clone();
+            let kill_switch_bypass_domains = self.kill_switch_bypass_domains.clone();
 
             tokio::spawn(async move {
                 Self::handle_query(
@@ -406,6 +436,8 @@ impl DnsProxy {
                     in_flight,
                     program_lookup,
                     stats,
+                    kill_switch,
+                    kill_switch_bypass_domains,
                 )
                 .await;
             });
@@ -490,6 +522,8 @@ impl DnsProxy {
         in_flight: InFlightMap,
         program_lookup: PortProgramLookup,
         stats: Arc<DnsStats>,
+        kill_switch: Arc<AtomicBool>,
+        kill_switch_bypass_domains: Arc<RwLock<Vec<String>>>,
     ) {
         stats.queries_total.fetch_add(1, Ordering::Relaxed);
         // Parse once and reuse across question extraction & synthetic responses
@@ -521,6 +555,41 @@ impl DnsProxy {
         } else {
             None
         };
+
+        // 0. Network Schedule DNS Kill-Switch (refuses all DNS except localhost & Cloud/NATS bypass)
+        if kill_switch.load(Ordering::Relaxed) {
+            let bypassed = kill_switch_bypass_domains
+                .read()
+                .map(|domains| Self::is_kill_switch_bypassed(&qname, &domains))
+                .unwrap_or(false);
+            if !bypassed {
+                stats.queries_blocked.fetch_add(1, Ordering::Relaxed);
+                debug!(
+                    "Blocked DNS request by network schedule kill-switch: {}",
+                    qname
+                );
+                if let Ok(refused_wire) = Self::build_empty_reply(
+                    &query_wire,
+                    parsed_msg.as_ref(),
+                    ResponseCode::Refused,
+                    true,
+                    0x8185,
+                ) {
+                    let _ = socket.send_to(&refused_wire, client_addr).await;
+                }
+                if let Some(tx) = &log_tx {
+                    let _ = tx.send(DnsLogEntry {
+                        domain: qname,
+                        qtype: qtype_str.to_string(),
+                        action: "BLOCK".to_string(),
+                        reason: "network_schedule_kill_switch".to_string(),
+                        rule_id: None,
+                        process_name,
+                    });
+                }
+                return;
+            }
+        }
 
         // 1. Blocklist inspection (Atomic ArcSwap)
         let matched_local_rule = blocklist.is_blocked(&qname);
@@ -904,5 +973,22 @@ mod tests {
         assert_eq!(resp_msg.metadata.id, 0x9999);
         assert_eq!(resp_msg.metadata.response_code, ResponseCode::NoError);
         assert_eq!(resp_msg.answers.len(), 0);
+    }
+
+    #[test]
+    fn test_kill_switch_bypass_domains() {
+        let bypass = vec!["famshield.ttcantho.io.vn".to_string()];
+        assert!(DnsProxy::is_kill_switch_bypassed("localhost", &bypass));
+        assert!(DnsProxy::is_kill_switch_bypassed("app.localhost", &bypass));
+        assert!(DnsProxy::is_kill_switch_bypassed(
+            "famshield.ttcantho.io.vn",
+            &bypass
+        ));
+        assert!(DnsProxy::is_kill_switch_bypassed(
+            "nats.famshield.ttcantho.io.vn",
+            &bypass
+        ));
+        assert!(!DnsProxy::is_kill_switch_bypassed("google.com", &bypass));
+        assert!(!DnsProxy::is_kill_switch_bypassed("youtube.com", &bypass));
     }
 }

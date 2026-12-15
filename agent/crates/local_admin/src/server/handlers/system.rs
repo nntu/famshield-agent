@@ -140,6 +140,10 @@ pub(crate) async fn handle_status(
 
         nats_status,
 
+        network_blocked_by_schedule: state
+            .network_blocked_by_schedule
+            .load(std::sync::atomic::Ordering::Relaxed),
+
         system_info: Some(famshield_windows::get_system_info()),
     }))
 }

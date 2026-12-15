@@ -31,6 +31,7 @@ pub struct AgentConfig {
     pub dns_upstream: String,
     pub fallback_upstreams: Vec<String>,
     pub system_dns_forwarders: Vec<String>,
+    pub admin_allow_lan: bool,
 }
 
 impl Default for AgentConfig {
@@ -51,6 +52,7 @@ impl Default for AgentConfig {
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect(),
+            admin_allow_lan: false,
         }
     }
 }

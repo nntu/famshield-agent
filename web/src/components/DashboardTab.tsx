@@ -82,6 +82,37 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   return (
     <div className="flex flex-col gap-6 w-full">
+      {/* Network Schedule Kill-Switch Active Banner */}
+      {status?.network_blocked_by_schedule && (
+        <div className="bg-amber-50 border border-amber-300/80 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="flex items-center gap-3">
+            <span className="text-xl">📵</span>
+            <div>
+              <div className="font-bold text-amber-950 text-sm mb-0.5">
+                {lang === 'vi'
+                  ? 'Mạng Internet Đang Bị Ngắt Theo Lịch Biểu'
+                  : 'Internet Is Currently Disconnected by Schedule'}
+              </div>
+              <div className="text-amber-800 text-xs">
+                {lang === 'vi'
+                  ? 'Bộ lọc WFP đang chặn truy cập Internet (và DNS) theo khung giờ đã cấu hình. Mạng nội bộ và trang quản trị cục bộ vẫn hoạt động.'
+                  : 'WFP is blocking Internet (and DNS) according to your weekly schedule. Local LAN and Admin UI remain reachable.'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.setItem('famshield_security_subtab', 'network');
+              onNavigateTab('security');
+            }}
+            className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer shrink-0"
+          >
+            {lang === 'vi' ? 'Mở lịch ngắt mạng' : 'Manage Schedule'}
+          </button>
+        </div>
+      )}
+
       {/* Session Helper Alert Banner */}
       {status && !status.session_helper_running && (
         <div className="bg-rose-50/70 border border-rose-200/80 rounded-xl p-4 sm:p-4.5 flex items-center justify-between gap-4 shadow-xs">

@@ -53,6 +53,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "allow_lan_admin"; Description: "Cho phép truy cập trang quản lý từ máy khác trong mạng nội bộ (LAN)"; GroupDescription: "Cấu hình mạng & Truy cập từ xa (LAN):"
+Name: "set_private_network"; Description: "Tự động chuyển kết nối mạng hiện tại sang chế độ Private (để máy khác trong nhà truy cập được)"; GroupDescription: "Cấu hình mạng & Truy cập từ xa (LAN):"
 
 [Files]
 Source: "..\target\release\famshield-service.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -88,6 +90,10 @@ Root: HKLM; Subkey: "SOFTWARE\Policies\Google\Chrome"; ValueType: string; ValueN
 Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Edge"; ValueType: string; ValueName: "DnsOverHttpsMode"; ValueData: "off"; Flags: uninsdeletevalue
 
 [Run]
+; Configure Windows Firewall & Network Profile for LAN Web Admin access (if selected)
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""FamShield Local Admin (LAN)"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""FamShield Local Admin (LAN)"" dir=in action=allow protocol=TCP localport=38123,18123,28123,48123 program=""{app}\famshield-service.exe"" profile=private,domain remoteip=localsubnet"; Tasks: allow_lan_admin; Flags: runhidden
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Get-NetConnectionProfile | Where-Object {{ $_.NetworkCategory -eq 'Public' }} | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue"""; Tasks: set_private_network; Flags: runhidden
 ; Install and start Windows Service automatically under LocalSystem
 Filename: "{sys}\sc.exe"; Parameters: "create FamShieldService binPath= ""{app}\famshield-service.exe"" start= auto obj= LocalSystem DisplayName= ""FamShield Security Platform"""; Flags: runhidden
 Filename: "{sys}\sc.exe"; Parameters: "config FamShieldService binPath= ""{app}\famshield-service.exe"" start= auto obj= LocalSystem DisplayName= ""FamShield Security Platform"""; Flags: runhidden
@@ -111,6 +117,8 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 ; 4. Remove Code Signing certificate from stores if present
 Filename: "{sys}\certutil.exe"; Parameters: "-delstore Root ""FamShield Root CA"""; Flags: runhidden; RunOnceId: "DelCertRoot"
 Filename: "{sys}\certutil.exe"; Parameters: "-delstore TrustedPublisher ""FamShield Root CA"""; Flags: runhidden; RunOnceId: "DelCertPublisher"
+; 5. Remove LAN Admin Windows Firewall rule if present
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""FamShield Local Admin (LAN)"""; Flags: runhidden; RunOnceId: "DelLanFirewallRule"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\web"
@@ -202,6 +210,8 @@ var
   DataDir: String;
   ServerUrlVal: String;
   EnrollCodeVal: String;
+  AllowLanParam: String;
+  AllowLanVal: String;
   BootstrapJson: String;
 begin
   if CurStep = ssPostInstall then
@@ -215,11 +225,21 @@ begin
 
     EnrollCodeVal := Trim(ConfigPage.Values[1]);
 
+    AllowLanParam := Trim(ExpandConstant('{param:ALLOW_LAN|}'));
+    if AllowLanParam = '0' then
+      AllowLanVal := 'false'
+    else if AllowLanParam = '1' then
+      AllowLanVal := 'true'
+    else if WizardIsTaskSelected('allow_lan_admin') then
+      AllowLanVal := 'true'
+    else
+      AllowLanVal := 'false';
+
     // Save server_url.txt for immediate resolution by agent and local admin
     SaveStringToFile(DataDir + '\server_url.txt', ServerUrlVal, False);
 
-    // Save bootstrap.json for auto-enrollment by agent on first start
-    BootstrapJson := '{"server_url":"' + ServerUrlVal + '","enrollment_code":"' + EnrollCodeVal + '"}';
+    // Save bootstrap.json for auto-enrollment and LAN admin bind configuration on first start
+    BootstrapJson := '{"server_url":"' + ServerUrlVal + '","enrollment_code":"' + EnrollCodeVal + '","allow_lan_admin":' + AllowLanVal + '}';
     SaveStringToFile(DataDir + '\bootstrap.json', BootstrapJson, False);
   end;
 end;

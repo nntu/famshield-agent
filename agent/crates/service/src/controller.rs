@@ -55,6 +55,8 @@ pub struct ServiceController {
     sync_worker: Arc<TelemetrySyncWorker>,
     nats_worker: Arc<NatsConnectionWorker>,
     is_updating: Arc<std::sync::atomic::AtomicBool>,
+    network_schedule_notify: Arc<tokio::sync::Notify>,
+    network_blocked_by_schedule: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ServiceController {
@@ -142,6 +144,8 @@ impl ServiceController {
         let dns_balancer = Arc::new(famshield_dns::NumaDnsBalancer::new(&upstreams));
 
         let is_updating = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let network_schedule_notify = Arc::new(tokio::sync::Notify::new());
+        let network_blocked_by_schedule = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let local_admin_svc = Arc::new(
             famshield_local_admin::LocalAdminService::new(storage.clone())
@@ -154,7 +158,9 @@ impl ServiceController {
             )
             .with_dns_cache(dns_cache.clone())
             .with_dns_balancer(dns_balancer.clone())
-            .with_terminating_flag(is_updating.clone()),
+            .with_terminating_flag(is_updating.clone())
+            .with_network_schedule_notify(network_schedule_notify.clone())
+            .with_network_blocked_flag(network_blocked_by_schedule.clone()),
         );
 
         let telemetry_pipeline = Arc::new(TelemetryPipeline::new(&device_id, storage.clone()));
@@ -194,6 +200,10 @@ impl ServiceController {
                         if trimmed.len() == 6 {
                             let _ = storage.set_meta("enrollment_code", &trimmed);
                         }
+                    }
+                    if let Some(allow_lan) = val.get("allow_lan_admin").and_then(|v| v.as_bool()) {
+                        let _ = storage
+                            .set_meta("admin_allow_lan", if allow_lan { "true" } else { "false" });
                     }
                 }
             }
@@ -243,6 +253,8 @@ impl ServiceController {
             sync_worker,
             nats_worker,
             is_updating,
+            network_schedule_notify,
+            network_blocked_by_schedule,
         }
     }
 
@@ -450,31 +462,222 @@ impl ServiceController {
         );
 
         // 1. Initialize Dynamic WFP Session Guard & enforce Port 53 DNS redirection
-        let _wfp_guard = match WfpSessionGuard::open_dynamic("FamShieldServiceSession") {
-            Ok(mut g) => {
-                info!("Dynamic WFP User-Mode protection armed");
-                let mut upstream_ips: Vec<std::net::Ipv4Addr> = Vec::new();
-                for u in &upstreams {
-                    if let Ok(std::net::SocketAddr::V4(v4)) = u.parse::<std::net::SocketAddr>() {
-                        if !upstream_ips.contains(v4.ip()) {
-                            upstream_ips.push(*v4.ip());
+        let wfp_guard: Arc<std::sync::Mutex<Option<WfpSessionGuard>>> =
+            Arc::new(std::sync::Mutex::new(
+                match WfpSessionGuard::open_dynamic("FamShieldServiceSession") {
+                    Ok(mut g) => {
+                        info!("Dynamic WFP User-Mode protection armed");
+                        let mut upstream_ips: Vec<std::net::Ipv4Addr> = Vec::new();
+                        for u in &upstreams {
+                            if let Ok(std::net::SocketAddr::V4(v4)) =
+                                u.parse::<std::net::SocketAddr>()
+                            {
+                                if !upstream_ips.contains(v4.ip()) {
+                                    upstream_ips.push(*v4.ip());
+                                }
+                            }
+                        }
+
+                        if let Err(e) = g.block_external_dns(&upstream_ips) {
+                            tracing::warn!("Failed to install WFP Port 53 block filters: {}", e);
+                        }
+                        if let Err(e) = g.block_bypass_vpn_ports() {
+                            tracing::warn!(
+                                "Failed to install WFP anti-bypass VPN port filters: {}",
+                                e
+                            );
+                        }
+                        Some(g)
+                    }
+                    Err(e) => {
+                        tracing::warn!("WFP session could not be established: {}", e);
+                        None
+                    }
+                },
+            ));
+
+        // 1b. Start Weekly Network Schedule / Kill-Switch Enforcer (with DNS Kill-Switch + Cloud/NATS Bypass)
+        let dns_kill_switch = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dns_bypass_domains = Arc::new(std::sync::RwLock::new(Vec::<String>::new()));
+
+        let sched_storage = self.storage.clone();
+        let sched_wfp = wfp_guard.clone();
+        let sched_notify = self.network_schedule_notify.clone();
+        let sched_blocked_flag = self.network_blocked_by_schedule.clone();
+        let sched_dns_kill_switch = dns_kill_switch.clone();
+        let sched_dns_bypass = dns_bypass_domains.clone();
+        let sched_default_server = self.config.server_url.clone();
+        let mut sched_shutdown_rx = shutdown_rx.resubscribe();
+
+        tokio::spawn(async move {
+            fn parse_host_port(url: &str, default_port: u16) -> Option<(String, u16)> {
+                let trimmed = url.trim();
+                let rest = trimmed
+                    .strip_prefix("https://")
+                    .or_else(|| trimmed.strip_prefix("http://"))
+                    .or_else(|| trimmed.strip_prefix("wss://"))
+                    .or_else(|| trimmed.strip_prefix("ws://"))
+                    .or_else(|| trimmed.strip_prefix("nats://"))
+                    .unwrap_or(trimmed);
+                let host_port = rest.split('/').next()?.trim();
+                if host_port.is_empty() {
+                    return None;
+                }
+                if let Some((h, p)) = host_port.rsplit_once(':') {
+                    if let Ok(port) = p.parse::<u16>() {
+                        return Some((h.trim_matches(['[', ']']).to_string(), port));
+                    }
+                }
+                Some((host_port.trim_matches(['[', ']']).to_string(), default_port))
+            }
+
+            async fn resolve_cloud_bypass(
+                storage: &StorageEngine,
+                default_server: &str,
+            ) -> (Vec<String>, Vec<std::net::IpAddr>) {
+                let server_url = storage
+                    .get_meta("server_url")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| default_server.to_string());
+                let nats_url = storage
+                    .get_meta("nats_url")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|u| famshield_core::normalize_nats_url(&u))
+                    .unwrap_or_else(|| famshield_core::normalize_nats_url(&server_url));
+
+                let mut hosts = Vec::new();
+                let mut ips = Vec::new();
+                for (url, def_port) in [(&server_url, 443u16), (&nats_url, 4222u16)] {
+                    if let Some((host, port)) = parse_host_port(url, def_port) {
+                        if !hosts.iter().any(|h: &String| h.eq_ignore_ascii_case(&host)) {
+                            hosts.push(host.clone());
+                        }
+                        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+                            if !ips.contains(&ip) {
+                                ips.push(ip);
+                            }
+                        } else if let Ok(addrs) =
+                            tokio::net::lookup_host((host.as_str(), port)).await
+                        {
+                            for sa in addrs {
+                                if !ips.contains(&sa.ip()) {
+                                    ips.push(sa.ip());
+                                }
+                            }
+                        }
+                    }
+                }
+                (hosts, ips)
+            }
+
+            fn load_schedule_cfg(
+                storage: &StorageEngine,
+            ) -> famshield_core::network_schedule::NetworkScheduleConfig {
+                storage
+                    .get_meta("network_schedule")
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
+                    .unwrap_or_default()
+            }
+
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            let mut cached_cfg = load_schedule_cfg(&sched_storage);
+            let mut last_armed_options: Option<(bool, bool)> = None;
+
+            loop {
+                let eval = famshield_core::network_schedule::evaluate_network_schedule(
+                    &cached_cfg,
+                    chrono::Local::now(),
+                );
+
+                sched_dns_kill_switch
+                    .store(eval.should_block_dns, std::sync::atomic::Ordering::Relaxed);
+
+                let desired_opts = (cached_cfg.allow_lan, cached_cfg.bypass_cloud);
+                let currently_active = sched_wfp
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|w| w.is_internet_kill_switch_active()))
+                    .unwrap_or(false);
+
+                let needs_arm = eval.should_block
+                    && (!currently_active || last_armed_options != Some(desired_opts));
+
+                if needs_arm {
+                    let (bypass_hosts, bypass_ips) = if cached_cfg.bypass_cloud {
+                        resolve_cloud_bypass(&sched_storage, &sched_default_server).await
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    if let Ok(mut guard) = sched_dns_bypass.write() {
+                        *guard = bypass_hosts;
+                    }
+
+                    if let Ok(mut guard_opt) = sched_wfp.lock() {
+                        if let Some(guard) = guard_opt.as_mut() {
+                            if guard.is_internet_kill_switch_active() {
+                                let _ = guard.disable_internet_kill_switch();
+                            }
+                            let admin_lan_port = sched_storage
+                                .get_meta("admin_allow_lan")
+                                .ok()
+                                .flatten()
+                                .map(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+                                .unwrap_or(false)
+                                .then(crate::get_active_admin_port);
+                            match guard.enable_internet_kill_switch(
+                                cached_cfg.allow_lan,
+                                &bypass_ips,
+                                admin_lan_port,
+                            ) {
+                                Ok(()) => {
+                                    last_armed_options = Some(desired_opts);
+                                    sched_blocked_flag
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "Failed to enable WFP internet kill-switch: {}",
+                                        e
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else if !eval.should_block && currently_active {
+                    if let Ok(mut guard_opt) = sched_wfp.lock() {
+                        if let Some(guard) = guard_opt.as_mut() {
+                            match guard.disable_internet_kill_switch() {
+                                Ok(()) => {
+                                    last_armed_options = None;
+                                    sched_blocked_flag
+                                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "Failed to disable WFP internet kill-switch: {}",
+                                        e
+                                    );
+                                }
+                            }
                         }
                     }
                 }
 
-                if let Err(e) = g.block_external_dns(&upstream_ips) {
-                    tracing::warn!("Failed to install WFP Port 53 block filters: {}", e);
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = sched_notify.notified() => {
+                        cached_cfg = load_schedule_cfg(&sched_storage);
+                    }
+                    _ = sched_shutdown_rx.recv() => break,
                 }
-                if let Err(e) = g.block_bypass_vpn_ports() {
-                    tracing::warn!("Failed to install WFP anti-bypass VPN port filters: {}", e);
-                }
-                Some(g)
             }
-            Err(e) => {
-                tracing::warn!("WFP session could not be established: {}", e);
-                None
-            }
-        };
+        });
 
         // Apply NRPT rule to route root namespace '.' to FamShield local DNS proxy
         if let Err(e) = famshield_windows::NrptManager::apply_nrpt_rule(&self.config.dns_bind_ip) {
@@ -492,6 +695,8 @@ impl ServiceController {
             self.dns_cache.clone(),
         )
         .with_balancer(self.dns_balancer.clone())
+        .with_kill_switch(dns_kill_switch)
+        .with_kill_switch_bypass_domains(dns_bypass_domains)
         .with_log_sender(dns_log_tx);
 
         let dns_storage = self.storage.clone();
@@ -614,10 +819,22 @@ impl ServiceController {
             }
         });
 
-        // 4. Start Local Admin Web Server (http://127.0.0.1:38123 with fallback)
+        // 4. Start Local Admin Web Server (127.0.0.1:38123 or 0.0.0.0:38123 when LAN access is enabled)
+        let admin_allow_lan = self
+            .storage
+            .get_meta("admin_allow_lan")
+            .ok()
+            .flatten()
+            .map(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+            .unwrap_or(self.config.admin_allow_lan);
+        let bind_ip = if admin_allow_lan {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        };
         let admin_server = self.local_admin_server.clone();
         let admin_shutdown_rx = shutdown_rx.resubscribe();
-        let default_addr = format!("127.0.0.1:{}", DEFAULT_ADMIN_PORT);
+        let default_addr = format!("{}:{}", bind_ip, DEFAULT_ADMIN_PORT);
         tokio::spawn(async move {
             if let Err(e) = admin_server.run(&default_addr, admin_shutdown_rx).await {
                 tracing::warn!("Local Admin Web Server encountered error: {}", e);

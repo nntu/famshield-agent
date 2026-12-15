@@ -19,6 +19,8 @@ import { ChangePinCard } from './security/ChangePinCard';
 import { KeywordMonitoringCard } from './security/KeywordMonitoringCard';
 import { TwoFactorCard } from './security/TwoFactorCard';
 import { DnsConfigCard } from './security/DnsConfigCard';
+import { LanAccessCard } from './security/LanAccessCard';
+import { NetworkScheduleCard } from './security/NetworkScheduleCard';
 import { SoftwareUpdateCard } from './security/SoftwareUpdateCard';
 import { DynamicSettingsCard } from './security/DynamicSettingsCard';
 import { AuthorOpenSourceCard } from './security/AuthorOpenSourceCard';
@@ -252,6 +254,16 @@ export const SecurityTab: React.FC<SecurityTabProps> = ({
       {/* ============================================================== */}
       {activeSubTab === 'network' && (
         <div className="flex flex-col gap-6">
+          {/* Weekly Network Kill-Switch Schedule */}
+          <div id="section-network-schedule">
+            <NetworkScheduleCard lang={lang} onShowToast={onShowToast} />
+          </div>
+
+          {/* LAN Web Admin Access */}
+          <div id="section-lan-access">
+            <LanAccessCard lang={lang} onShowToast={onShowToast} />
+          </div>
+
           {/* DNS Configuration & Cache Management */}
           <div id="section-dns-config">
             <DnsConfigCard
