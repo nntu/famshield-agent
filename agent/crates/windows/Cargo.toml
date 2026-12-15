@@ -7,10 +7,8 @@ license.workspace = true
 description = "Safe Win32 wrappers, WFP user-mode engine, NRPT, and ETW monitoring for FamShield"
 
 [dependencies]
-famshield-core = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 sysinfo = { workspace = true }
@@ -31,5 +29,4 @@ windows = { workspace = true, features = [
     "Win32_System_Shutdown",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
 ] }
-windows-service = { workspace = true }
 ferrisetw = { workspace = true }

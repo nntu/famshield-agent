@@ -78,7 +78,7 @@ pub fn compute_command_hmac(secret_key: &str, cmd: &RemoteCommand) -> String {
     outer.update(inner_hash);
     let result = outer.finalize();
 
-    format!("{:x}", result)
+    famshield_core::hex::encode_hex(&result)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

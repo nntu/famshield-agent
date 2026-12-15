@@ -135,7 +135,7 @@ impl SystemTray {
                 CW_USEDEFAULT,
                 None,
                 None,
-                instance,
+                Some(instance.into()),
                 None,
             ) {
                 Ok(h) => h,
@@ -193,7 +193,7 @@ impl SystemTray {
         let exit_item_id = exit_item.id().clone();
 
         // 3. Set up event handlers for Menu
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             if event.id == open_admin_id {
                 let port = famshield_service::get_active_admin_port();
                 let url_str = format!("http://127.0.0.1:{}\0", port);
@@ -248,7 +248,7 @@ impl SystemTray {
                     }
                 }
             }
-        }));
+        })));
 
         // 4. Set up Left-Click / Double-Click event handler on Tray Icon
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| match event {

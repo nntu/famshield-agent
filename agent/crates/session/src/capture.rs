@@ -120,15 +120,15 @@ impl SmartVisualVerifier {
             }
 
             let hwnd = GetDesktopWindow();
-            let hdc_screen = GetDC(hwnd);
+            let hdc_screen = GetDC(Some(hwnd));
             if hdc_screen.is_invalid() {
                 warn!("Failed to obtain desktop DC, generating fallback canvas");
                 return Ok(Self::fallback_synthetic_frame(width as u32, height as u32));
             }
 
-            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hdc_mem = CreateCompatibleDC(Some(hdc_screen));
             if hdc_mem.is_invalid() {
-                ReleaseDC(hwnd, hdc_screen);
+                ReleaseDC(Some(hwnd), hdc_screen);
                 return Err(SessionError::ScreenCapture(
                     "CreateCompatibleDC failed".into(),
                 ));
@@ -137,7 +137,7 @@ impl SmartVisualVerifier {
             let hbitmap = CreateCompatibleBitmap(hdc_screen, width, height);
             if hbitmap.is_invalid() {
                 let _ = DeleteDC(hdc_mem);
-                ReleaseDC(hwnd, hdc_screen);
+                ReleaseDC(Some(hwnd), hdc_screen);
                 return Err(SessionError::ScreenCapture(
                     "CreateCompatibleBitmap failed".into(),
                 ));
@@ -145,7 +145,17 @@ impl SmartVisualVerifier {
 
             let old_obj = SelectObject(hdc_mem, HGDIOBJ(hbitmap.0));
 
-            let blt_res = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
+            let blt_res = BitBlt(
+                hdc_mem,
+                0,
+                0,
+                width,
+                height,
+                Some(hdc_screen),
+                0,
+                0,
+                SRCCOPY,
+            );
 
             let mut bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -181,7 +191,7 @@ impl SmartVisualVerifier {
             SelectObject(hdc_mem, old_obj);
             let _ = DeleteObject(HGDIOBJ(hbitmap.0));
             let _ = DeleteDC(hdc_mem);
-            ReleaseDC(hwnd, hdc_screen);
+            ReleaseDC(Some(hwnd), hdc_screen);
 
             if blt_res.is_err() || lines == 0 {
                 warn!("BitBlt or GetDIBits failed, falling back to synthetic canvas");

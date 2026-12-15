@@ -87,7 +87,7 @@ impl PinDialog {
             dlg_height,
             None,
             None,
-            instance,
+            Some(instance.into()),
             None,
         ) {
             Ok(h) => h,
@@ -104,9 +104,9 @@ impl PinDialog {
             20,
             330,
             24,
-            hwnd,
+            Some(hwnd),
             None,
-            instance,
+            Some(instance.into()),
             None,
         );
 
@@ -125,9 +125,11 @@ impl PinDialog {
             55,
             210,
             30,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EDIT_PIN as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_EDIT_PIN as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -143,9 +145,11 @@ impl PinDialog {
             105,
             100,
             32,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BTN_OK as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_BTN_OK as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -159,9 +163,11 @@ impl PinDialog {
             105,
             100,
             32,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BTN_CANCEL as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_BTN_CANCEL as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -187,7 +193,7 @@ impl PinDialog {
                 let cmd_id = wparam.0 & 0xffff;
                 if cmd_id == ID_BTN_OK {
                     let mut pin_buf = [0u16; 64];
-                    let edit_hwnd = GetDlgItem(hwnd, ID_EDIT_PIN as i32).unwrap_or_default();
+                    let edit_hwnd = GetDlgItem(Some(hwnd), ID_EDIT_PIN as i32).unwrap_or_default();
                     let len = GetWindowTextW(edit_hwnd, &mut pin_buf);
 
                     if len > 0 {
@@ -208,7 +214,7 @@ impl PinDialog {
                         let _ = DestroyWindow(hwnd);
                     } else {
                         let _ = MessageBoxW(
-                            hwnd,
+                            Some(hwnd),
                             w!("Vui lòng nhập Master PIN trước khi tiếp tục!"),
                             w!("FamShield"),
                             MB_OK | MB_ICONWARNING,

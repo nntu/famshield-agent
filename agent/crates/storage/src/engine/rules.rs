@@ -12,7 +12,7 @@ impl StorageEngine {
         let conn = self.conn.lock().unwrap();
         let mut hasher = Sha256::new();
         hasher.update(raw_json.as_bytes());
-        let hash = format!("{:x}", hasher.finalize());
+        let hash = famshield_core::hex::encode_hex(&hasher.finalize());
         conn.execute(
             "INSERT OR REPLACE INTO policies (version, content_hash, envelope, verified_at, active)
              VALUES (?1, ?2, ?3, datetime('now'), 1)",

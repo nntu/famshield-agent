@@ -74,20 +74,20 @@ impl TotpManager {
 
     /// Generate N cryptographically secure backup codes (format: ABCD-1234).
     pub fn generate_backup_codes(count: usize) -> Vec<String> {
-        use rand::Rng;
+        use rand::RngExt;
         let charset: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // exclude 0, 1, I, O to prevent confusion
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut codes = Vec::with_capacity(count);
 
         for _ in 0..count {
             let mut part1 = String::with_capacity(4);
             let mut part2 = String::with_capacity(4);
             for _ in 0..4 {
-                let idx = rng.gen_range(0..charset.len());
+                let idx = rng.random_range(0..charset.len());
                 part1.push(charset[idx] as char);
             }
             for _ in 0..4 {
-                let idx = rng.gen_range(0..charset.len());
+                let idx = rng.random_range(0..charset.len());
                 part2.push(charset[idx] as char);
             }
             codes.push(format!("{}-{}", part1, part2));
@@ -101,7 +101,7 @@ impl TotpManager {
         let normalized = code.trim().to_uppercase().replace('-', "");
         let mut hasher = Sha256::new();
         hasher.update(normalized.as_bytes());
-        format!("{:x}", hasher.finalize())
+        famshield_core::hex::encode_hex(&hasher.finalize())
     }
 }
 

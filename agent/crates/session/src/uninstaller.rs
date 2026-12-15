@@ -105,7 +105,7 @@ impl Uninstaller {
             dlg_height,
             None,
             None,
-            instance,
+            Some(instance.into()),
             None,
         ) {
             Ok(h) => h,
@@ -122,9 +122,9 @@ impl Uninstaller {
             14,
             380,
             36,
-            hwnd,
+            Some(hwnd),
             None,
-            instance,
+            Some(instance.into()),
             None,
         );
 
@@ -138,9 +138,9 @@ impl Uninstaller {
             62,
             140,
             20,
-            hwnd,
+            Some(hwnd),
             None,
-            instance,
+            Some(instance.into()),
             None,
         );
 
@@ -159,9 +159,11 @@ impl Uninstaller {
             59,
             220,
             26,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EDIT_PIN as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_EDIT_PIN as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -175,9 +177,9 @@ impl Uninstaller {
             98,
             140,
             20,
-            hwnd,
+            Some(hwnd),
             None,
-            instance,
+            Some(instance.into()),
             None,
         );
 
@@ -194,9 +196,11 @@ impl Uninstaller {
             95,
             220,
             26,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EDIT_OTP as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_EDIT_OTP as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -212,9 +216,11 @@ impl Uninstaller {
             145,
             115,
             32,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BTN_OK as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_BTN_OK as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -228,9 +234,11 @@ impl Uninstaller {
             145,
             115,
             32,
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_BTN_CANCEL as _),
-            instance,
+            Some(hwnd),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                ID_BTN_CANCEL as _,
+            )),
+            Some(instance.into()),
             None,
         );
 
@@ -256,11 +264,13 @@ impl Uninstaller {
                 let cmd_id = wparam.0 & 0xffff;
                 if cmd_id == ID_BTN_OK {
                     let mut pin_buf = [0u16; 64];
-                    let edit_pin_hwnd = GetDlgItem(hwnd, ID_EDIT_PIN as i32).unwrap_or_default();
+                    let edit_pin_hwnd =
+                        GetDlgItem(Some(hwnd), ID_EDIT_PIN as i32).unwrap_or_default();
                     let pin_len = GetWindowTextW(edit_pin_hwnd, &mut pin_buf);
 
                     let mut otp_buf = [0u16; 64];
-                    let edit_otp_hwnd = GetDlgItem(hwnd, ID_EDIT_OTP as i32).unwrap_or_default();
+                    let edit_otp_hwnd =
+                        GetDlgItem(Some(hwnd), ID_EDIT_OTP as i32).unwrap_or_default();
                     let otp_len = GetWindowTextW(edit_otp_hwnd, &mut otp_buf);
 
                     if pin_len > 0 {
@@ -287,7 +297,7 @@ impl Uninstaller {
                             Ok(UninstallOutcome::Success) => {
                                 info!("Uninstall request authenticated successfully.");
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Xác thực Master PIN thành công!\n\nFamShield đang tiến hành khôi phục cấu hình mạng DNS về ban đầu và dọn dẹp hệ thống..."),
                                     w!("FamShield - Đang Gỡ Cài Đặt"),
                                     MB_ICONINFORMATION | MB_OK,
@@ -297,7 +307,7 @@ impl Uninstaller {
                             Ok(UninstallOutcome::RequiresOtp) => {
                                 warn!("Master PIN ok, but 2FA OTP is required.");
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Tài khoản đang kích hoạt xác thực 2 lớp (2FA).\n\nVui lòng nhập thêm mã OTP 6 số từ ứng dụng Authenticator hoặc mã dự phòng vào ô 'Mã 2FA OTP' để xác nhận."),
                                     w!("Yêu Cầu Xác Thực 2FA"),
                                     MB_ICONWARNING | MB_OK,
@@ -306,7 +316,7 @@ impl Uninstaller {
                             Ok(UninstallOutcome::InvalidOtp) => {
                                 warn!("2FA OTP or backup code invalid.");
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Mã OTP 2FA hoặc mã dự phòng không chính xác!\nVui lòng kiểm tra lại."),
                                     w!("Xác Thực 2FA Thất Bại"),
                                     MB_ICONWARNING | MB_OK,
@@ -315,7 +325,7 @@ impl Uninstaller {
                             Ok(UninstallOutcome::Locked) => {
                                 warn!("Master PIN account locked due to failed attempts.");
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Tài khoản tạm thời bị khóa do nhập sai nhiều lần.\nVui lòng đợi hết thời gian khóa trước khi thử lại."),
                                     w!("Tài Khoản Tạm Khóa"),
                                     MB_ICONWARNING | MB_OK,
@@ -324,7 +334,7 @@ impl Uninstaller {
                             Ok(UninstallOutcome::WrongPin) => {
                                 warn!("Master PIN verification failed for uninstall.");
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Mật khẩu Master PIN không chính xác!\nKhông thể thực hiện gỡ cài đặt FamShield."),
                                     w!("Xác Thực Thất Bại"),
                                     MB_ICONWARNING | MB_OK,
@@ -333,7 +343,7 @@ impl Uninstaller {
                             Err(e) => {
                                 error!("Failed to send uninstallation request: {}", e);
                                 MessageBoxW(
-                                    hwnd,
+                                    Some(hwnd),
                                     w!("Không thể gửi yêu cầu gỡ cài đặt đến FamShield Service.\nVui lòng đảm bảo dịch vụ đang chạy."),
                                     w!("Lỗi Kết Nối"),
                                     MB_ICONWARNING | MB_OK,
@@ -342,7 +352,7 @@ impl Uninstaller {
                         }
                     } else {
                         MessageBoxW(
-                            hwnd,
+                            Some(hwnd),
                             w!("Vui lòng nhập Master PIN."),
                             w!("Cảnh báo"),
                             MB_ICONWARNING | MB_OK,

@@ -6,9 +6,9 @@ use tracing::{info, warn};
 
 #[cfg(windows)]
 use windows::{
-    core::{w, PCWSTR, PWSTR},
+    core::{w, BOOL, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, BOOL, HANDLE},
+        Foundation::{CloseHandle, HANDLE},
         Security::{DuplicateTokenEx, SecurityIdentification, TokenPrimary, TOKEN_ALL_ACCESS},
         System::{
             Shutdown::LockWorkStation,
@@ -230,9 +230,9 @@ impl SessionManager {
 
         let spawn_res = unsafe {
             CreateProcessAsUserW(
-                dup_token,
+                Some(dup_token),
                 PCWSTR::null(),
-                PWSTR(wide_exe.as_mut_ptr()),
+                Some(PWSTR(wide_exe.as_mut_ptr())),
                 None,
                 None,
                 false,

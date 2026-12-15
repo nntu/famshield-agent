@@ -232,7 +232,7 @@ fn create_secured_named_pipe(
     let mut sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: sd.0,
-        bInheritHandle: windows::Win32::Foundation::BOOL(0),
+        bInheritHandle: windows::core::BOOL(0),
     };
 
     let mut options = ServerOptions::new();
@@ -244,7 +244,8 @@ fn create_secured_named_pipe(
     };
 
     unsafe {
-        let _ = windows::Win32::Foundation::LocalFree(windows::Win32::Foundation::HLOCAL(sd.0));
+        let _ =
+            windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(sd.0)));
     }
 
     pipe

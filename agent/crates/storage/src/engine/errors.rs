@@ -21,7 +21,7 @@ impl StorageEngine {
         // Normalize whitespace and numbers in message to group similar errors
         let normalized_msg = message.trim();
         hasher.update(normalized_msg.as_bytes());
-        let hash = format!("{:x}", hasher.finalize());
+        let hash = famshield_core::hex::encode_hex(&hasher.finalize());
         format!("err-{}-{}", module, &hash[..16])
     }
     // Centralized Error Logging & Remote Telemetry Sync with Smart Deduplication

@@ -49,7 +49,7 @@ impl NrptManager {
                     RegCreateKeyExW(
                         HKEY_LOCAL_MACHINE,
                         PCWSTR(rule_path.as_ptr()),
-                        0,
+                        Some(0),
                         PCWSTR::null(),
                         REG_OPTION_NON_VOLATILE,
                         KEY_SET_VALUE,
@@ -78,7 +78,7 @@ impl NrptManager {
                     RegCreateKeyExW(
                         HKEY_LOCAL_MACHINE,
                         PCWSTR(p_wide.as_ptr()),
-                        0,
+                        Some(0),
                         PCWSTR::null(),
                         REG_OPTION_NON_VOLATILE,
                         KEY_SET_VALUE,
@@ -184,7 +184,7 @@ impl NrptManager {
                     RegCreateKeyExW(
                         HKEY_LOCAL_MACHINE,
                         PCWSTR(p_wide.as_ptr()),
-                        0,
+                        Some(0),
                         PCWSTR::null(),
                         REG_OPTION_NON_VOLATILE,
                         KEY_SET_VALUE,
@@ -250,7 +250,8 @@ fn set_string_value(key: HKEY, name: &str, value: &str) -> Result<(), WindowsErr
     let bytes = unsafe {
         std::slice::from_raw_parts(value.as_ptr().cast::<u8>(), value.len() * size_of::<u16>())
     };
-    let status = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)) };
+    let status =
+        unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), Some(0), REG_SZ, Some(bytes)) };
     if status == ERROR_SUCCESS {
         Ok(())
     } else {
@@ -273,8 +274,15 @@ fn set_multi_string_value(key: HKEY, name: &str, values: &[&str]) -> Result<(), 
             buffer.len() * size_of::<u16>(),
         )
     };
-    let status =
-        unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_MULTI_SZ, Some(bytes)) };
+    let status = unsafe {
+        RegSetValueExW(
+            key,
+            PCWSTR(name.as_ptr()),
+            Some(0),
+            REG_MULTI_SZ,
+            Some(bytes),
+        )
+    };
     if status == ERROR_SUCCESS {
         Ok(())
     } else {
@@ -286,7 +294,8 @@ fn set_multi_string_value(key: HKEY, name: &str, values: &[&str]) -> Result<(), 
 fn set_dword_value(key: HKEY, name: &str, value: u32) -> Result<(), WindowsError> {
     let name = wide_null(name);
     let bytes = value.to_le_bytes();
-    let status = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_DWORD, Some(&bytes)) };
+    let status =
+        unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), Some(0), REG_DWORD, Some(&bytes)) };
     if status == ERROR_SUCCESS {
         Ok(())
     } else {

@@ -29,7 +29,7 @@ impl UpdatePackageVerifier {
     pub fn verify_checksum(package_bytes: &[u8], expected_sha256: &str) -> Result<(), UpdateError> {
         let mut hasher = Sha256::new();
         hasher.update(package_bytes);
-        let calculated = format!("{:x}", hasher.finalize());
+        let calculated = famshield_core::hex::encode_hex(&hasher.finalize());
 
         if !calculated.eq_ignore_ascii_case(expected_sha256.trim()) {
             return Err(UpdateError::ChecksumMismatch {

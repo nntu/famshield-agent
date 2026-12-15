@@ -10,7 +10,7 @@ fn test_update_package_verifier_checksum() {
     let payload = b"FamShield Update Binary Payload";
     let mut hasher = Sha256::new();
     hasher.update(payload);
-    let calculated_sha256 = format!("{:x}", hasher.finalize());
+    let calculated_sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let res = UpdatePackageVerifier::verify_checksum(payload, &calculated_sha256);
     assert!(res.is_ok());
@@ -28,14 +28,14 @@ fn test_staged_update_success_and_rollback() {
     let payload = b"New Version Binary 0.2.0";
     let mut hasher = Sha256::new();
     hasher.update(payload);
-    let sha256 = format!("{:x}", hasher.finalize());
+    let sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let signing_key = SigningKey::from_bytes((&[7_u8; 32]).into()).unwrap();
     let verifying_key = signing_key.verifying_key();
     let engine = StagedUpdateEngine::new(
         "0.1.0",
         "release-key-2026",
-        verifying_key.to_encoded_point(false).as_bytes(),
+        verifying_key.to_sec1_point(false).as_bytes(),
     )
     .unwrap();
     let mut manifest = ReleaseManifest {
@@ -93,7 +93,7 @@ fn test_windows_atomic_updater_staging_and_swap() {
     let new_payload = b"Version 1.1.0 New Staged Service Binary";
     let mut hasher = Sha256::new();
     hasher.update(new_payload);
-    let new_sha256 = format!("{:x}", hasher.finalize());
+    let new_sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let staged_path = updater
         .stage_binary("famshield-service.exe", new_payload, &new_sha256)
@@ -140,7 +140,7 @@ fn test_online_update_client_check_and_stage() {
     let engine = StagedUpdateEngine::new(
         "0.1.0",
         "key-cloud-2026",
-        verifying_key.to_encoded_point(false).as_bytes(),
+        verifying_key.to_sec1_point(false).as_bytes(),
     )
     .unwrap();
 
@@ -153,7 +153,7 @@ fn test_online_update_client_check_and_stage() {
     let payload = b"FamShield Service v0.2.0 Online Payload";
     let mut hasher = Sha256::new();
     hasher.update(payload);
-    let sha256 = format!("{:x}", hasher.finalize());
+    let sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let mut manifest = ReleaseManifest {
         manifest_version: 1,
@@ -228,7 +228,7 @@ fn test_offline_update_engine_check_and_apply() {
     let engine = StagedUpdateEngine::new(
         "0.1.0",
         "key-offline-2026",
-        verifying_key.to_encoded_point(false).as_bytes(),
+        verifying_key.to_sec1_point(false).as_bytes(),
     )
     .unwrap();
     let updater = WindowsAtomicUpdater::new("0.1.0", &app_data, &install_dir);
@@ -237,7 +237,7 @@ fn test_offline_update_engine_check_and_apply() {
     let new_payload = b"New Offline Service Binary v0.2.0";
     let mut hasher = Sha256::new();
     hasher.update(new_payload);
-    let sha256 = format!("{:x}", hasher.finalize());
+    let sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let mut manifest = ReleaseManifest {
         manifest_version: 1,
@@ -319,7 +319,7 @@ fn test_offline_update_tampered_payload_rejected() {
     let engine = StagedUpdateEngine::new(
         "0.1.0",
         "key-offline-2026",
-        verifying_key.to_encoded_point(false).as_bytes(),
+        verifying_key.to_sec1_point(false).as_bytes(),
     )
     .unwrap();
     let updater = WindowsAtomicUpdater::new("0.1.0", &app_data, &install_dir);
@@ -327,7 +327,7 @@ fn test_offline_update_tampered_payload_rejected() {
     let legit_payload = b"Legitimate Payload";
     let mut hasher = Sha256::new();
     hasher.update(legit_payload);
-    let sha256 = format!("{:x}", hasher.finalize());
+    let sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     let mut manifest = ReleaseManifest {
         manifest_version: 1,
@@ -399,7 +399,7 @@ fn test_watchdog_health_verification_and_auto_rollback() {
     let v101_payload = b"BUGGY_V1.0.1_BINARY_THAT_WILL_CRASH";
     let mut hasher = Sha256::new();
     hasher.update(v101_payload);
-    let sha256 = format!("{:x}", hasher.finalize());
+    let sha256 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     updater
         .stage_binary(binary_name, v101_payload, &sha256)
@@ -443,7 +443,7 @@ fn test_watchdog_health_verification_and_auto_rollback() {
     let v102_payload = b"HEALTHY_V1.0.2_BINARY";
     let mut hasher = Sha256::new();
     hasher.update(v102_payload);
-    let sha256_v102 = format!("{:x}", hasher.finalize());
+    let sha256_v102 = famshield_core::hex::encode_hex(&hasher.finalize());
 
     updater
         .stage_binary(binary_name, v102_payload, &sha256_v102)

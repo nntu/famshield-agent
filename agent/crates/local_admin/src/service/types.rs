@@ -181,7 +181,7 @@ impl BackupPayload {
         hasher.update(device_id.as_bytes());
         hasher.update(settings_json.as_bytes());
         hasher.update(rules_json.as_bytes());
-        format!("{:x}", hasher.finalize())
+        famshield_core::hex::encode_hex(&hasher.finalize())
     }
 
     pub fn verify_checksum(&self) -> bool {

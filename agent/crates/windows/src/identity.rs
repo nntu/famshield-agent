@@ -79,7 +79,7 @@ pub fn get_machine_guid() -> Option<String> {
             if RegOpenKeyExW(
                 HKEY_LOCAL_MACHINE,
                 PCWSTR(subkey.as_ptr()),
-                0,
+                Some(0),
                 KEY_READ,
                 &mut hkey,
             )

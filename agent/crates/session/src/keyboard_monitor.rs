@@ -255,7 +255,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     let hook_val = HOOK_HANDLE.load(std::sync::atomic::Ordering::Relaxed);
-    CallNextHookEx(HHOOK(hook_val as *mut _), n_code, wparam, lparam)
+    CallNextHookEx(Some(HHOOK(hook_val as *mut _)), n_code, wparam, lparam)
 }
 
 /// Checks whether the currently focused control is a password input field or password manager.
@@ -707,15 +707,18 @@ pub fn start_keyboard_monitor_hook(monitor: Arc<KeyboardMonitor>) {
                     return;
                 }
             };
-            let hook =
-                match SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), instance, 0)
-                {
-                    Ok(h) => h,
-                    Err(e) => {
-                        tracing::error!("Failed to register WH_KEYBOARD_LL hook: {}", e);
-                        return;
-                    }
-                };
+            let hook = match SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(low_level_keyboard_proc),
+                Some(instance.into()),
+                0,
+            ) {
+                Ok(h) => h,
+                Err(e) => {
+                    tracing::error!("Failed to register WH_KEYBOARD_LL hook: {}", e);
+                    return;
+                }
+            };
 
             HOOK_HANDLE.store(hook.0 as isize, std::sync::atomic::Ordering::Relaxed);
             tracing::info!("Win32 WH_KEYBOARD_LL hook registered successfully.");

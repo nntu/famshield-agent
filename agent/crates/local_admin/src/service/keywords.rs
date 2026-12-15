@@ -98,7 +98,7 @@ impl LocalAdminService {
             ));
         }
 
-        let hash_str = format!("{:x}", sha2::Sha256::digest(trimmed.as_bytes()));
+        let hash_str = famshield_core::hex::encode_hex(&sha2::Sha256::digest(trimmed.as_bytes()));
         let id = format!("custom_kw_{}", &hash_str[0..12]);
         let cat = req
             .category

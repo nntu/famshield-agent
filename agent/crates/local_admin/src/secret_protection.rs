@@ -116,7 +116,7 @@ fn protect_with_dpapi(plaintext: &[u8]) -> Result<Vec<u8>, AuthError> {
         .map_err(|error| AuthError::Protection(format!("CryptProtectData failed: {error}")))?;
 
         let ciphertext = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(output.pbData.cast()));
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
         Ok(ciphertext)
     }
 }
@@ -149,7 +149,7 @@ fn unprotect_with_dpapi(ciphertext: &[u8]) -> Result<Vec<u8>, AuthError> {
         .map_err(|error| AuthError::Protection(format!("CryptUnprotectData failed: {error}")))?;
 
         let plaintext = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(output.pbData.cast()));
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
         Ok(plaintext)
     }
 }

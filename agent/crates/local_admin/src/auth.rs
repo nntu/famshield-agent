@@ -1,5 +1,5 @@
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
 };
 use chrono::{DateTime, Duration, Utc};
@@ -104,11 +104,10 @@ impl MasterPinAuthenticator {
             return Err(AuthError::InvalidPinFormat);
         }
 
-        let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
 
         let password_hash = argon2
-            .hash_password(trimmed.as_bytes(), &salt)
+            .hash_password(trimmed.as_bytes())
             .map_err(|e| AuthError::Hashing(e.to_string()))?
             .to_string();
 
@@ -123,19 +122,19 @@ impl MasterPinAuthenticator {
         let argon2 = Argon2::default();
         match argon2.verify_password(pin.as_bytes(), &parsed_hash) {
             Ok(()) => Ok(true),
-            Err(argon2::password_hash::Error::Password) => Ok(false),
+            Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
             Err(e) => Err(AuthError::Hashing(e.to_string())),
         }
     }
 
     /// Generate an emergency recovery key: FAM-XXXX-XXXX-XXXX
     pub fn generate_recovery_key() -> String {
-        use rand::Rng;
+        use rand::RngExt;
         let charset: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut part = || {
             (0..4)
-                .map(|_| charset[rng.gen_range(0..charset.len())] as char)
+                .map(|_| charset[rng.random_range(0..charset.len())] as char)
                 .collect::<String>()
         };
         format!("FAM-{}-{}-{}", part(), part(), part())
