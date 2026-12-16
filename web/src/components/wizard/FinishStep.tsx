@@ -100,6 +100,31 @@ export const FinishStep: React.FC<FinishStepProps> = ({
         </div>
       </div>
 
+      {/* 2FA Recommendation Box */}
+      <div
+        style={{
+          background: '#ecfdf5',
+          border: '1px solid #6ee7b7',
+          borderRadius: 16,
+          padding: '16px 20px',
+          marginBottom: 24,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+          <span style={{ fontSize: '1.25rem' }}>🛡️</span>
+          <span style={{ fontWeight: 700, fontSize: '0.92rem', color: '#065f46' }}>
+            {isVi
+              ? 'KHUYẾN NGHỊ: NÊN BẬT XÁC THỰC 2 LỚP (2FA) NGAY SAU KHI VÀO BẢNG QUẢN TRỊ'
+              : 'RECOMMENDED: ENABLE 2FA IN SECURITY SETTINGS'}
+          </span>
+        </div>
+        <p style={{ fontSize: '0.82rem', color: '#047857', lineHeight: 1.5, margin: 0 }}>
+          {isVi
+            ? 'Sau khi hoàn tất thiết lập, hãy vào mục "Bảo mật & Ghép nối → Xác thực 2 lớp (2FA)" để liên kết Google Authenticator / Microsoft Authenticator. Khi đã bật 2FA, bạn có thể dùng mã OTP 6 số (hoặc mã dự phòng) để gỡ cài đặt trực tiếp ngay cả khi quên Master PIN.'
+            : 'After setup, go to "Security & Pairing → Two-Factor Authentication (2FA)" to link an Authenticator app. With 2FA enabled, you can use your 6-digit OTP or backup codes to uninstall directly even if you forget your Master PIN.'}
+        </p>
+      </div>
+
       <button
         onClick={() => onComplete(setupResult.token)}
         style={{

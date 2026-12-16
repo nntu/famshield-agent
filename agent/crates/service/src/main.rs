@@ -32,6 +32,85 @@ fn handle_reset_pin(args: &[String]) -> Result<bool, Box<dyn std::error::Error>>
     Ok(false)
 }
 
+fn handle_verify_pin(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
+    if let Some(pos) = args.iter().position(|a| a == "--verify-pin") {
+        let Some(pin) = args.get(pos + 1) else {
+            eprintln!("[FamShield] ERROR: Missing PIN. Usage: famshield-service.exe --verify-pin <PIN> [--otp <CODE>]");
+            std::process::exit(1);
+        };
+        let otp = args
+            .iter()
+            .position(|a| a == "--otp")
+            .and_then(|i| args.get(i + 1))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+
+        let db_path = get_data_dir().join("famshield.db");
+        let storage = StorageEngine::open(&db_path)?;
+        match famshield_local_admin::MasterPinAuthenticator::verify_storage_pin(&storage, pin) {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("[FamShield] ERROR: Invalid Master PIN.");
+                std::process::exit(1);
+            }
+            Err(famshield_local_admin::AuthError::NotConfigured) => {
+                println!("[FamShield] NOT_CONFIGURED");
+                return Ok(true);
+            }
+            Err(famshield_local_admin::AuthError::Locked(until)) => {
+                eprintln!(
+                    "[FamShield] ERROR: Account temporarily locked until {}",
+                    until
+                );
+                std::process::exit(1);
+            }
+            Err(e) => {
+                eprintln!("[FamShield] ERROR: PIN verification failed: {}", e);
+                std::process::exit(1);
+            }
+        }
+
+        if let Ok(Some(cfg)) = storage.get_parent_totp_config() {
+            if cfg.enabled {
+                let Some(code) = otp else {
+                    eprintln!("[FamShield] REQUIRES_OTP: 2FA is enabled. Pass --otp <CODE>.");
+                    std::process::exit(2);
+                };
+                let mut valid = false;
+                if code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(unprotected) =
+                        famshield_local_admin::unprotect_machine_secret(&cfg.encrypted_secret)
+                    {
+                        let computer_name = famshield_windows::get_computer_name();
+                        let account_name = format!("Parent ({})", computer_name);
+                        if let Ok(true) = famshield_local_admin::totp::TotpManager::verify_code(
+                            &unprotected.plaintext,
+                            &account_name,
+                            code,
+                        ) {
+                            valid = true;
+                        }
+                    }
+                }
+                if !valid {
+                    let hash = famshield_local_admin::totp::TotpManager::hash_backup_code(code);
+                    if let Ok(true) = storage.verify_and_consume_backup_code(&hash) {
+                        valid = true;
+                    }
+                }
+                if !valid {
+                    eprintln!("[FamShield] ERROR: Invalid 2FA OTP or backup code.");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        println!("[FamShield] VERIFIED");
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 #[cfg(windows)]
 windows_service::define_windows_service!(ffi_service_main, my_service_main);
 
@@ -167,6 +246,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let args: Vec<String> = std::env::args().collect();
     if handle_reset_pin(&args)? {
+        return Ok(());
+    }
+    if handle_verify_pin(&args)? {
         return Ok(());
     }
 

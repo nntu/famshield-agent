@@ -5,7 +5,7 @@
 ; ==============================================================================
 
 #define MyAppName "FamShield"
-#define MyAppVersion "1.0.11"
+#define MyAppVersion "1.0.12"
 #define MyAppPublisher "FamShield Security Team"
 #define MyAppURL "https://famshield.ttcantho.io.vn"
 #define MyAppExeName "famshield-service.exe"
@@ -67,7 +67,8 @@ Name: "{autoprograms}\FamShield Security"; Filename: "{app}\famshield-session.ex
 Name: "{autodesktop}\FamShield"; Filename: "{app}\famshield-session.exe"; IconFilename: "{app}\famshield.ico"; Tasks: desktopicon
 
 [Dirs]
-Name: "{commonappdata}\FamShield"; Permissions: users-modify
+Name: "{commonappdata}\FamShield"
+Name: "{commonappdata}\FamShield\logs"; Permissions: users-modify
 
 [Registry]
 ; Clean up any legacy malformed NRPT keys
@@ -251,15 +252,12 @@ var
 begin
   Result := '';
 
-  // 1. Stop existing service
+  // 1. Stop existing service (do NOT sc delete during upgrade, to avoid ERROR_SERVICE_MARKED_FOR_DELETE)
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop FamShieldService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
   // 2. Forcefully kill all lingering processes to release file locks on binaries
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-session.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-service.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-
-  // 3. Remove existing service cleanly so fresh installation can re-register it
-  Exec(ExpandConstant('{sys}\sc.exe'), 'delete FamShieldService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
   // Wait a moment for Windows SCM and file handles to be released completely
   Sleep(1500);
@@ -280,9 +278,11 @@ begin
              'Để gỡ cài đặt FamShield, bạn cần xác thực Master PIN.' + #13#10 +
              'FamShield đang khởi chạy cửa sổ xác thực an toàn...',
              mbInformation, MB_OK);
-      Exec(ExpandConstant('{app}\famshield-session.exe'), '--uninstall', '', SW_SHOW, ewNoWait, ResultCode);
-      Result := False;
-      Exit;
+      if Exec(ExpandConstant('{app}\famshield-session.exe'), '--uninstall', '', SW_SHOW, ewNoWait, ResultCode) then
+      begin
+        Result := False;
+        Exit;
+      end;
     end
     else
     begin

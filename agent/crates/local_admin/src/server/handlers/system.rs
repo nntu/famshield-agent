@@ -622,9 +622,11 @@ pub(crate) async fn handle_check_update(State(state): State<ServerState>) -> imp
 
 #[derive(Deserialize)]
 pub struct UninstallPayload {
-    pub master_pin: String,
+    pub master_pin: Option<String>,
 
     pub otp_code: Option<String>,
+
+    pub recovery_response: Option<String>,
 }
 
 pub(crate) async fn handle_system_uninstall(
@@ -636,79 +638,177 @@ pub(crate) async fn handle_system_uninstall(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let is_web_authenticated = check_auth(&state, &headers, None).await;
 
-    match state.service.authenticate_storage(&payload.master_pin) {
+    let mut recovery_authorized = false;
+    if let Some(resp) = payload
+        .recovery_response
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match crate::MasterPinAuthenticator::verify_recovery_response(state.service.storage(), resp)
+        {
+            Ok(true) => {
+                recovery_authorized = true;
+            }
+            Ok(false) => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "success": false,
+                        "error": "Khóa 2 không chính xác hoặc chưa có Khóa 1."
+                    })),
+                ));
+            }
+            Err(e) => {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({
+                        "success": false,
+                        "error": format!("Lỗi xác thực Khóa 2: {}", e)
+                    })),
+                ));
+            }
+        }
+    }
+
+    let pin_str = payload.master_pin.as_deref().unwrap_or("").trim();
+    let otp_opt = payload
+        .otp_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut otp_already_verified = false;
+    let auth_result = if recovery_authorized {
+        Ok(true)
+    } else if pin_str.is_empty() {
+        if let (Some(otp), Ok(Some(cfg))) =
+            (otp_opt, state.service.storage().get_parent_totp_config())
+        {
+            if cfg.enabled {
+                let mut valid = false;
+                if otp.len() == 6 && otp.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(unprotected) =
+                        crate::secret_protection::unprotect_secret(&cfg.encrypted_secret)
+                    {
+                        let computer_name = famshield_windows::get_computer_name();
+                        let account_name = format!("Parent ({})", computer_name);
+                        if let Ok(true) = crate::totp::TotpManager::verify_code(
+                            &unprotected.plaintext,
+                            &account_name,
+                            otp,
+                        ) {
+                            valid = true;
+                        }
+                    }
+                }
+                if !valid {
+                    let hash = crate::totp::TotpManager::hash_backup_code(otp);
+                    if let Ok(true) = state
+                        .service
+                        .storage()
+                        .verify_and_consume_backup_code(&hash)
+                    {
+                        valid = true;
+                    }
+                }
+                if !valid {
+                    return Err((
+                        StatusCode::UNAUTHORIZED,
+                        Json(serde_json::json!({
+                            "success": false,
+                            "invalid_otp": true,
+                            "message": "Mã OTP 2FA hoặc mã dự phòng không chính xác."
+                        })),
+                    ));
+                }
+                otp_already_verified = true;
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        } else {
+            Ok(false)
+        }
+    } else {
+        state.service.authenticate_storage(pin_str)
+    };
+
+    match auth_result {
         Ok(true) => {
-            // Check step-up 2FA OTP if enabled
+            // Check step-up 2FA OTP if enabled (skip when authorized via Challenge-Response or 2FA-only)
 
-            if let Ok(Some(cfg)) = state.service.storage().get_parent_totp_config() {
-                if cfg.enabled {
-                    let Some(otp) = payload
-                        .otp_code
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    else {
-                        return Err((
-                            StatusCode::BAD_REQUEST,
-                            Json(serde_json::json!({
+            if !recovery_authorized && !otp_already_verified {
+                if let Ok(Some(cfg)) = state.service.storage().get_parent_totp_config() {
+                    if cfg.enabled {
+                        let Some(otp) = payload
+                            .otp_code
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            return Err((
+                                StatusCode::BAD_REQUEST,
+                                Json(serde_json::json!({
 
-                                "success": false,
+                                    "success": false,
 
-                                "requires_otp": true,
+                                    "requires_otp": true,
 
-                                "message": "Xác thực 2 lớp (2FA) đang bật. Vui lòng nhập thêm mã OTP 6 số hoặc mã dự phòng để xác nhận gỡ cài đặt."
+                                    "message": "Xác thực 2 lớp (2FA) đang bật. Vui lòng nhập thêm mã OTP 6 số hoặc mã dự phòng để xác nhận gỡ cài đặt."
 
-                            })),
-                        ));
-                    };
+                                })),
+                            ));
+                        };
 
-                    let mut valid = false;
+                        let mut valid = false;
 
-                    if otp.len() == 6 && otp.chars().all(|c| c.is_ascii_digit()) {
-                        if let Ok(unprotected) =
-                            crate::secret_protection::unprotect_secret(&cfg.encrypted_secret)
-                        {
-                            let computer_name = famshield_windows::get_computer_name();
+                        if otp.len() == 6 && otp.chars().all(|c| c.is_ascii_digit()) {
+                            if let Ok(unprotected) =
+                                crate::secret_protection::unprotect_secret(&cfg.encrypted_secret)
+                            {
+                                let computer_name = famshield_windows::get_computer_name();
 
-                            let account_name = format!("Parent ({})", computer_name);
+                                let account_name = format!("Parent ({})", computer_name);
 
-                            if let Ok(true) = crate::totp::TotpManager::verify_code(
-                                &unprotected.plaintext,
-                                &account_name,
-                                otp,
-                            ) {
-                                valid = true;
+                                if let Ok(true) = crate::totp::TotpManager::verify_code(
+                                    &unprotected.plaintext,
+                                    &account_name,
+                                    otp,
+                                ) {
+                                    valid = true;
+                                }
                             }
                         }
-                    }
 
-                    if !valid {
-                        let hash = crate::totp::TotpManager::hash_backup_code(otp);
+                        if !valid {
+                            let hash = crate::totp::TotpManager::hash_backup_code(otp);
 
-                        if let Ok(consumed) = state
-                            .service
-                            .storage()
-                            .verify_and_consume_backup_code(&hash)
-                        {
-                            if consumed {
-                                valid = true;
+                            if let Ok(consumed) = state
+                                .service
+                                .storage()
+                                .verify_and_consume_backup_code(&hash)
+                            {
+                                if consumed {
+                                    valid = true;
+                                }
                             }
                         }
-                    }
 
-                    if !valid {
-                        return Err((
-                            StatusCode::UNAUTHORIZED,
-                            Json(serde_json::json!({
+                        if !valid {
+                            return Err((
+                                StatusCode::UNAUTHORIZED,
+                                Json(serde_json::json!({
 
-                                "success": false,
+                                    "success": false,
 
-                                "invalid_otp": true,
+                                    "invalid_otp": true,
 
-                                "message": "Mã OTP 2FA hoặc mã dự phòng không chính xác."
+                                    "message": "Mã OTP 2FA hoặc mã dự phòng không chính xác."
 
-                            })),
-                        ));
+                                })),
+                            ));
+                        }
                     }
                 }
             }

@@ -90,6 +90,13 @@ export interface LanAccessStatus {
   public_profiles: string[];
 }
 
+export interface RecoveryChallengeResponse {
+  challenge_code: string;
+  mode: string;
+  device_id: string;
+  support_email: string;
+}
+
 export const api = {
   async verifyAuth(): Promise<boolean> {
     if (!sessionToken) return false;
@@ -102,35 +109,51 @@ export const api = {
   },
 
   async login(pin: string): Promise<LoginResponse> {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin }),
-    });
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      });
 
-    const data: LoginResponse = await res.json();
-    if (res.ok && data.success) {
-      if (data.token) {
-        setSessionToken(data.token);
+      const data: LoginResponse = await res.json();
+      if (res.ok && data.success) {
+        if (data.token) {
+          setSessionToken(data.token);
+        }
+        return data;
       }
-      return data;
+      return { success: false, error: data.error || 'Mã PIN không chính xác' };
+    } catch {
+      return {
+        success: false,
+        error:
+          'Không thể kết nối tới FamShield Service (Failed to fetch). Vui lòng kiểm tra dịch vụ FamShieldService đang chạy hoặc tải lại trang.',
+      };
     }
-    return { success: false, error: data.error || 'Mã PIN không chính xác' };
   },
 
   async loginTotp(tempAuthToken: string, code: string): Promise<LoginResponse> {
-    const res = await fetch('/api/auth/login/totp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ temp_auth_token: tempAuthToken, code }),
-    });
+    try {
+      const res = await fetch('/api/auth/login/totp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ temp_auth_token: tempAuthToken, code }),
+      });
 
-    const data: LoginResponse = await res.json();
-    if (res.ok && data.success && data.token) {
-      setSessionToken(data.token);
-      return data;
+      const data: LoginResponse = await res.json();
+      if (res.ok && data.success && data.token) {
+        setSessionToken(data.token);
+        return data;
+      }
+      return { success: false, error: data.error || 'Mã xác thực không chính xác' };
+    } catch {
+      return {
+        success: false,
+        error:
+          'Không thể kết nối tới FamShield Service (Failed to fetch). Vui lòng kiểm tra dịch vụ FamShieldService đang chạy hoặc tải lại trang.',
+      };
     }
-    return { success: false, error: data.error || 'Mã xác thực không chính xác' };
   },
 
   async logout(): Promise<void> {
@@ -138,6 +161,39 @@ export const api = {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {}
     setSessionToken('');
+  },
+
+  async getRecoveryChallenge(regenerate = false): Promise<RecoveryChallengeResponse> {
+    const query = regenerate ? '?regenerate=true' : '';
+    const res = await fetch(`/api/auth/recovery/challenge${query}`);
+    if (!res.ok) {
+      throw new Error('Không thể tạo mã yêu cầu mở khóa (Khóa 1)');
+    }
+    return res.json();
+  },
+
+  async resetPinWithRecovery(
+    responseCode: string,
+    newPin: string
+  ): Promise<{ success: boolean; message?: string; error?: string }> {
+    try {
+      const res = await fetch('/api/auth/recovery/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ response_code: responseCode, new_pin: newPin }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        return data;
+      }
+      return { success: false, error: data.error || 'Khóa 2 không chính xác' };
+    } catch {
+      return {
+        success: false,
+        error:
+          'Không thể kết nối tới FamShield Service. Vui lòng kiểm tra dịch vụ đang chạy.',
+      };
+    }
   },
 
   async getStatus(): Promise<StatusResponse> {

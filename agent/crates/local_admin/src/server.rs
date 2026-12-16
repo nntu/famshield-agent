@@ -140,6 +140,11 @@ impl LocalAdminServer {
             .route("/assets/{*path}", get(handle_assets))
             .route("/api/auth/login", post(handle_login))
             .route("/api/auth/login/totp", post(handle_login_totp))
+            .route(
+                "/api/auth/recovery/challenge",
+                get(handle_get_recovery_challenge),
+            )
+            .route("/api/auth/recovery/reset", post(handle_recovery_reset_pin))
             .route("/api/auth/logout", post(handle_logout))
             .route("/api/auth/verify", get(handle_verify))
             .route("/api/auth/totp/status", get(handle_get_totp_status))

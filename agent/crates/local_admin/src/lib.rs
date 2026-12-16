@@ -5,7 +5,7 @@ pub mod service;
 pub mod totp;
 pub mod ui;
 
-pub use auth::{AuthError, MasterPinAuthenticator};
+pub use auth::{AuthError, MasterPinAuthenticator, RecoveryChallengeInfo, RECOVERY_SUPPORT_EMAIL};
 pub use secret_protection::{
     protect_secret as protect_machine_secret, unprotect_secret as unprotect_machine_secret,
 };

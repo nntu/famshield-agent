@@ -1,7 +1,7 @@
-import { ArrowLeft, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Check, Copy, KeyRound, Mail, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, type RecoveryChallengeResponse } from '../api';
 import { translations } from '../i18n';
 import type { Language } from '../types';
 
@@ -16,8 +16,8 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
   const t = translations[lang];
   const isVi = lang === 'vi';
 
-  // Step: 'pin' | 'totp'
-  const [step, setStep] = useState<'pin' | 'totp'>('pin');
+  // Step: 'pin' | 'totp' | 'recovery'
+  const [step, setStep] = useState<'pin' | 'totp' | 'recovery'>('pin');
   const [tempAuthToken, setTempAuthToken] = useState<string>('');
 
   // PIN State
@@ -25,6 +25,13 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
 
   // TOTP State
   const [otpCode, setOtpCode] = useState<string>('');
+
+  // Recovery State (Khóa 1 -> Khóa 2)
+  const [challenge, setChallenge] = useState<RecoveryChallengeResponse | null>(null);
+  const [responseCode, setResponseCode] = useState<string>('');
+  const [recoveryNewPin, setRecoveryNewPin] = useState<string>('');
+  const [copiedChallenge, setCopiedChallenge] = useState<boolean>(false);
+  const [successMsg, setSuccessMsg] = useState<string>('');
 
   const [error, setError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -36,6 +43,9 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
       setStep('pin');
       setPin(['', '', '', '', '', '']);
       setOtpCode('');
+      setResponseCode('');
+      setRecoveryNewPin('');
+      setSuccessMsg('');
       setError('');
       return;
     }
@@ -182,6 +192,52 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
     setTimeout(() => setIsShaking(false), 500);
   };
 
+  const openRecoveryMode = async (regenerate = false) => {
+    setStep('recovery');
+    setError('');
+    setSuccessMsg('');
+    try {
+      const info = await api.getRecoveryChallenge(regenerate);
+      setChallenge(info);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Không thể tạo Khóa 1');
+    }
+  };
+
+  const handleCopyChallenge = async () => {
+    if (!challenge?.challenge_code) return;
+    try {
+      await navigator.clipboard.writeText(challenge.challenge_code);
+      setCopiedChallenge(true);
+      setTimeout(() => setCopiedChallenge(false), 2000);
+    } catch {}
+  };
+
+  const submitRecoveryReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!responseCode.trim() || !recoveryNewPin.trim()) return;
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const res = await api.resetPinWithRecovery(responseCode.trim(), recoveryNewPin.trim());
+      if (res.success) {
+        setSuccessMsg(
+          isVi
+            ? 'Đã đặt lại Master PIN mới thành công! Vui lòng đăng nhập.'
+            : 'Master PIN reset successfully! Please log in.'
+        );
+        setResponseCode('');
+        setRecoveryNewPin('');
+        setPin(['', '', '', '', '', '']);
+        setStep('pin');
+      } else {
+        triggerShake(res.error || (isVi ? 'Khóa 2 không chính xác' : 'Invalid response key'));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
       <div
@@ -232,8 +288,14 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
               ))}
             </div>
 
-            {/* Error alert */}
+            {/* Error / success alert */}
             <div className="min-h-[24px] mb-4">
+              {successMsg && (
+                <div className="flex items-center justify-center gap-1.5 text-emerald-700 text-xs font-semibold">
+                  <ShieldCheck size={15} />
+                  <span>{successMsg}</span>
+                </div>
+              )}
               {error && (
                 <div
                   role="alert"
@@ -290,7 +352,148 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
                 ⌫
               </button>
             </div>
+
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => openRecoveryMode(false)}
+                className="text-xs font-semibold text-sky-600 hover:text-sky-800 hover:underline cursor-pointer"
+              >
+                {isVi ? 'Quên Master PIN? Yêu cầu mở khóa từ Admin' : 'Forgot Master PIN? Request Admin Unlock'}
+              </button>
+            </div>
           </>
+        ) : step === 'recovery' ? (
+          /* Step 3: Challenge-Response Recovery (Khóa 1 -> Khóa 2) */
+          <div className="text-left">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-11 h-11 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                <KeyRound size={22} />
+              </div>
+              <div>
+                <h2 id="pin-modal-title" className="text-lg font-bold text-slate-900">
+                  {isVi ? 'Khôi phục Master PIN' : 'Recover Master PIN'}
+                </h2>
+                <p id="pin-modal-description" className="text-xs text-slate-500">
+                  {isVi
+                    ? 'Gửi Khóa 1 cho Admin để nhận Khóa 2 (không giới hạn thời gian).'
+                    : 'Send Key 1 to Admin to receive Key 2 (no expiration).'}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1">
+                <span>{isVi ? 'KHÓA 1 (CHALLENGE)' : 'KEY 1 (CHALLENGE)'}</span>
+                <button
+                  type="button"
+                  onClick={() => openRecoveryMode(true)}
+                  className="inline-flex items-center gap-1 text-sky-600 hover:text-sky-800 cursor-pointer"
+                >
+                  <RefreshCw size={12} />
+                  {isVi ? 'Tạo mã mới' : 'New code'}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 font-mono text-sm font-bold text-slate-900 bg-white border border-slate-200 rounded-lg px-2.5 py-2 select-all break-all">
+                  {challenge?.challenge_code || '...'}
+                </code>
+                <button
+                  type="button"
+                  onClick={handleCopyChallenge}
+                  aria-label="Copy Key 1"
+                  className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                >
+                  {copiedChallenge ? <Check size={16} className="text-emerald-600" /> : <Copy size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-sky-50 border border-sky-200/80 rounded-xl p-2.5 mb-3 text-xs text-sky-900 flex items-start gap-2">
+              <Mail size={15} className="text-sky-600 shrink-0 mt-0.5" />
+              <div>
+                {isVi ? 'Hỗ trợ mở khóa (Standalone / Admin): ' : 'Unlock support: '}
+                <a
+                  href="mailto:ngoctuct@gmail.com"
+                  className="font-semibold underline text-sky-700"
+                >
+                  ngoctuct@gmail.com
+                </a>
+                {challenge?.mode === 'OnlineManaged' && (
+                  <div className="text-[11px] text-sky-700 mt-0.5">
+                    {isVi
+                      ? 'Thiết bị Cloud: Admin có thể nhập Khóa 1 trên Web Server để tạo Khóa 2.'
+                      : 'Cloud device: Admin can generate Key 2 from the Cloud Web Admin.'}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <form onSubmit={submitRecoveryReset} className="space-y-2.5">
+              <div>
+                <label htmlFor="recovery-response" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {isVi ? 'Khóa 2 (từ Admin / Server)' : 'Key 2 (from Admin / Server)'}
+                </label>
+                <input
+                  id="recovery-response"
+                  type="text"
+                  value={responseCode}
+                  onChange={(e) => {
+                    setResponseCode(e.target.value);
+                    setError('');
+                  }}
+                  placeholder="XXXX-XXXX-XXXX"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono font-bold tracking-wider uppercase text-slate-900 outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="recovery-new-pin" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {isVi ? 'Master PIN mới (6 chữ số)' : 'New Master PIN (6 digits)'}
+                </label>
+                <input
+                  id="recovery-new-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={recoveryNewPin}
+                  onChange={(e) => {
+                    setRecoveryNewPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setError('');
+                  }}
+                  placeholder="••••••"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold tracking-widest text-slate-900 outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {error && (
+                <div role="alert" className="flex items-center gap-1.5 text-rose-700 text-xs font-semibold">
+                  <ShieldAlert size={14} />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('pin');
+                    setError('');
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl p-2.5 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <ArrowLeft size={14} />
+                  {isVi ? 'Quay lại' : 'Back'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !responseCode.trim() || !recoveryNewPin.trim()}
+                  className="flex-2 bg-sky-600 hover:bg-sky-700 disabled:bg-sky-300 rounded-xl p-2.5 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {isVi ? 'Xác nhận & Đặt lại PIN' : 'Verify & Reset PIN'}
+                </button>
+              </div>
+            </form>
+          </div>
         ) : (
           /* Step 2: TOTP / Backup Code */
           <div>

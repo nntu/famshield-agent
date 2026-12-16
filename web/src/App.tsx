@@ -31,6 +31,7 @@ export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
   const [isConfigured, setIsConfigured] = useState<boolean | null>(null);
+  const [serviceOffline, setServiceOffline] = useState<boolean>(false);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [rules, setRules] = useState<LocalRuleRecord[]>([]);
@@ -111,14 +112,17 @@ export const App: React.FC = () => {
     const checkInitAndAuth = async () => {
       try {
         const setupStatus = await api.getSetupStatus();
+        setServiceOffline(false);
         if (!setupStatus.is_configured) {
           setIsConfigured(false);
           return;
         }
         setIsConfigured(true);
       } catch {
-        // If error fetching setup status, assume configured and proceed to PIN auth
+        // Service is unreachable (stopped or restarting)
+        setServiceOffline(true);
         setIsConfigured(true);
+        return;
       }
 
       const auth = await api.verifyAuth();
@@ -208,6 +212,33 @@ export const App: React.FC = () => {
           <div className="text-sm font-medium text-slate-700">
             {lang === 'vi' ? 'Đang kiểm tra trạng thái FamShield...' : 'Connecting to FamShield...'}
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (serviceOffline) {
+    return (
+      <div className="w-full min-h-[100dvh] flex items-center justify-center bg-slate-50 p-4">
+        <div className="bg-white border border-rose-200 rounded-2xl p-8 max-w-md w-full text-center shadow-lg">
+          <div className="text-4xl mb-3">🔌</div>
+          <h2 className="text-xl font-bold text-slate-900 mb-2">
+            {lang === 'vi'
+              ? 'Không thể kết nối tới FamShield Service'
+              : 'Cannot connect to FamShield Service'}
+          </h2>
+          <p className="text-sm text-slate-600 mb-5 leading-relaxed">
+            {lang === 'vi'
+              ? 'Dịch vụ nền FamShieldService hiện chưa chạy hoặc đang khởi động lại. Vui lòng kiểm tra dịch vụ Windows và thử kết nối lại.'
+              : 'FamShieldService is currently stopped or restarting. Please ensure the Windows service is running and try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="w-full bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2.5 px-4 rounded-xl cursor-pointer transition-colors"
+          >
+            {lang === 'vi' ? 'Thử kết nối lại' : 'Retry Connection'}
+          </button>
         </div>
       </div>
     );

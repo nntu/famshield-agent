@@ -847,3 +847,91 @@ pub(crate) async fn handle_change_pin(
         ))
     }
 }
+
+#[derive(serde::Deserialize)]
+pub(crate) struct RecoveryChallengeQuery {
+    pub regenerate: Option<bool>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct RecoveryResetRequest {
+    pub response_code: String,
+    pub new_pin: String,
+}
+
+pub(crate) async fn handle_get_recovery_challenge(
+    State(state): State<ServerState>,
+    Query(query): Query<RecoveryChallengeQuery>,
+) -> Result<Json<crate::RecoveryChallengeInfo>, (StatusCode, Json<serde_json::Value>)> {
+    let force_new = query.regenerate.unwrap_or(false);
+    crate::MasterPinAuthenticator::get_or_create_recovery_challenge(
+        state.service.storage(),
+        force_new,
+    )
+    .map(Json)
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Không thể tạo Khóa 1: {}", e) })),
+        )
+    })
+}
+
+pub(crate) async fn handle_recovery_reset_pin(
+    State(state): State<ServerState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Json(req): Json<RecoveryResetRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let ip = client_ip(connect_info);
+    if let Some(retry_secs) = check_ip_rate_limit(&state, ip).await {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "success": false,
+                "error": format!("Thử sai quá nhiều lần. Vui lòng thử lại sau {} giây.", retry_secs)
+            })),
+        ));
+    }
+
+    let trimmed_pin = req.new_pin.trim();
+    if trimmed_pin.len() != 6 || !trimmed_pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": "Master PIN mới phải gồm đúng 6 chữ số."
+            })),
+        ));
+    }
+
+    match crate::MasterPinAuthenticator::reset_pin_with_challenge_response(
+        state.service.storage(),
+        &req.response_code,
+        trimmed_pin,
+    ) {
+        Ok(()) => {
+            clear_auth_failures(&state, ip).await;
+            Ok(Json(serde_json::json!({
+                "success": true,
+                "message": "Đã đặt lại Master PIN mới thành công!"
+            })))
+        }
+        Err(crate::AuthError::InvalidRecoveryKey) => {
+            record_auth_failure(&state, ip).await;
+            Err((
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Khóa 2 không chính xác hoặc chưa có Khóa 1 đang chờ."
+                })),
+            ))
+        }
+        Err(e) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": format!("Lỗi đặt lại Master PIN: {}", e)
+            })),
+        )),
+    }
+}
