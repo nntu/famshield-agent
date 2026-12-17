@@ -15,6 +15,7 @@ Tất cả các thay đổi quan trọng của dự án **FamShield Windows Agen
 
 | Ngày | Phiên bản / Trạng thái | Tóm tắt nổi bật | Nhật ký chi tiết | Release Notes |
 | :--- | :--- | :--- | :--- | :--- |
+| **2026-12-17** | `v1.0.12` | Sửa lỗi crash lặp TLS/NATS (`rustls` `aws_lc_rs` CryptoProvider) cho bản phát hành `v1.0.12` | [2026-12-17.md](docs/changelog/2026-12-17.md) | [v1.0.12.md](docs/releases/v1.0.12.md) |
 | **2026-12-16** | `v1.0.12` | Sửa vòng lặp nâng cấp/gỡ cài đặt, bổ sung gỡ bằng 2FA, Khóa 1 → Khóa 2 (P-256/HMAC) & script xóa thủ công | [2026-12-16.md](docs/changelog/2026-12-16.md) | [v1.0.12.md](docs/releases/v1.0.12.md) |
 | **2026-12-15** | `v1.0.11` | Mở port & truy cập Web Admin qua mạng nội bộ (LAN); Lịch ngắt mạng; Nâng cấp `windows 0.62`, Crypto/Random & Async/HTTP | [2026-12-15.md](docs/changelog/2026-12-15.md) | [v1.0.11.md](docs/releases/v1.0.11.md) |
 | **2026-11-14** | `v1.0.10` | Tối ưu DNS hot-path, blocklist/whitelist, thống kê domain/program, `AgentConfig`, `rust-embed 8.14` | [2026-11-14.md](docs/changelog/2026-11-14.md) | [v1.0.10.md](docs/releases/v1.0.10.md) |

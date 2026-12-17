@@ -61,6 +61,7 @@ pub struct ServiceController {
 
 impl ServiceController {
     pub fn new(storage: StorageEngine) -> Self {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let ipc_dispatcher = Arc::new(IpcDispatcher::new(storage.clone()));
         let dns_blocklist = Arc::new(BlocklistStore::new());
         let dns_cache = Arc::new(DnsCache::new());

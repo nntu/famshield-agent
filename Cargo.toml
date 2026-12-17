@@ -28,6 +28,7 @@ aho-corasick = "1.1"
 # Async & Networking
 tokio = { version = "1.43", features = ["full"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "default-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 async-nats = "0.53"
 futures-util = "0.3"
 arc-swap = "1.9"

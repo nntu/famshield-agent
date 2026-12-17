@@ -242,6 +242,10 @@ fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Install process-level Rustls CryptoProvider (aws-lc-rs) before any TLS/NATS/HTTP call,
+    // preventing runtime panic when both `ring` and `aws-lc-rs` exist in Cargo.lock.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     let _guard = init_logging();
 
     let args: Vec<String> = std::env::args().collect();
