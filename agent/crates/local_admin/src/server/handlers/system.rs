@@ -54,7 +54,7 @@ pub(crate) async fn handle_status(
         .unwrap_or(0);
     let used_today_minutes = (used_today_ms / 60_000).max(0) as u32;
 
-    let daily_quota_minutes = state
+    let base_quota_minutes = state
         .service
         .storage()
         .get_meta("daily_quota_minutes")
@@ -62,6 +62,15 @@ pub(crate) async fn handle_status(
         .flatten()
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(120);
+
+    let extra_today_minutes = state
+        .service
+        .get_network_schedule()
+        .today_override
+        .map(|o| o.effective_extra_quota_minutes(chrono::Local::now()))
+        .unwrap_or(0);
+
+    let daily_quota_minutes = base_quota_minutes.saturating_add(extra_today_minutes);
 
     let device_id = state
         .service

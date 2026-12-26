@@ -1,12 +1,11 @@
 {
     "schema_version": 2,
-    "commit": "de2ca74c09cd8da705dc8e2ec34ca66fd609aaa7",
-    "indexed_at": "2026-12-15T08:36:35Z",
+    "commit": "2911678f0e7ca9583367513aa4a52f4d519cfaa0",
+    "indexed_at": "2026-12-26T06:32:30Z",
     "project": "D-projects-famshield-famshield-agent",
-    "nodes": 4497,
-    "edges": 14908,
-    "original_size": 17825792,
-    "compressed_size": 3233146,
-    "compression_level": 3,
-    "reconcile_basis": "git-clean-head"
+    "nodes": 4647,
+    "edges": 15611,
+    "original_size": 18415616,
+    "compressed_size": 3322853,
+    "compression_level": 3
 }

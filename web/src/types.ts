@@ -480,6 +480,12 @@ export interface TotpStatusResponse {
   created_at: string | null;
   last_verified_at: string | null;
   unused_backup_codes: number;
+  totp_only_on_pc?: boolean;
+}
+
+export interface AuthModeResponse {
+  totp_enabled: boolean;
+  totp_only_on_pc: boolean;
 }
 
 export interface TotpSetupResponse {
@@ -545,6 +551,13 @@ export interface NetworkScheduleWindow {
   enabled: boolean;
 }
 
+export interface TodayOverride {
+  date: string;
+  extra_quota_minutes: number;
+  bedtime_extension_minutes: number;
+  disable_bedtime_today: boolean;
+}
+
 export interface NetworkScheduleConfig {
   enabled: boolean;
   mode: NetworkScheduleMode;
@@ -553,6 +566,7 @@ export interface NetworkScheduleConfig {
   allow_lan?: boolean;
   bypass_cloud?: boolean;
   override_allow_until?: number | null;
+  today_override?: TodayOverride | null;
 }
 
 export interface NetworkScheduleResponse {

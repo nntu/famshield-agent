@@ -1141,6 +1141,107 @@ pub(crate) async fn handle_set_network_schedule_override(
 }
 
 #[derive(serde::Deserialize)]
+pub(crate) struct SetTodayOverrideRequest {
+    #[serde(default)]
+    pub extra_quota_minutes: u32,
+    #[serde(default)]
+    pub bedtime_extension_minutes: u32,
+    #[serde(default)]
+    pub disable_bedtime_today: bool,
+    #[serde(default)]
+    pub reset: bool,
+}
+
+pub(crate) async fn handle_get_today_override(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Unauthorized"})),
+        ));
+    }
+
+    let now = chrono::Local::now();
+    let config = state.service.get_network_schedule();
+    let active_override = config
+        .today_override
+        .filter(|o| o.is_active_for(now));
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "today": now.format("%Y-%m-%d").to_string(),
+        "today_override": active_override,
+    })))
+}
+
+pub(crate) async fn handle_set_today_override(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(req): Json<SetTodayOverrideRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Unauthorized"})),
+        ));
+    }
+
+    let mut config = state.service.get_network_schedule();
+    let now = chrono::Local::now();
+    let today_str = now.format("%Y-%m-%d").to_string();
+
+    if req.reset {
+        config.today_override = None;
+    } else {
+        config.today_override = Some(famshield_core::network_schedule::TodayOverride {
+            date: today_str.clone(),
+            extra_quota_minutes: req.extra_quota_minutes.min(720),
+            bedtime_extension_minutes: req.bedtime_extension_minutes.min(360),
+            disable_bedtime_today: req.disable_bedtime_today,
+        });
+    }
+
+    if let Err(err_msg) = state.service.set_network_schedule(&config) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err_msg.to_string() })),
+        ));
+    }
+
+    if let Some(notify) = &state.network_schedule_notify {
+        notify.notify_one();
+    }
+
+    let eval = famshield_core::network_schedule::evaluate_network_schedule(&config, now);
+    let wfp_active = state
+        .network_blocked_by_schedule
+        .load(std::sync::atomic::Ordering::Relaxed);
+
+    info!(
+        "Updated TodayOverride (date={}, reset={}, should_block={})",
+        today_str, req.reset, eval.should_block
+    );
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "today": today_str,
+        "today_override": config.today_override,
+        "config": config,
+        "should_block": eval.should_block,
+        "should_block_dns": eval.should_block_dns,
+        "in_active_window": eval.in_active_window,
+        "override_active": eval.override_active,
+        "matched_window": eval.matched_window,
+        "wfp_kill_switch_active": wfp_active,
+        "local_time": now.format("%H:%M:%S").to_string(),
+    })))
+}
+
+#[derive(serde::Deserialize)]
 pub(crate) struct SetLanAccessRequest {
     pub allow_lan: bool,
 }

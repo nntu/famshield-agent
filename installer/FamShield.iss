@@ -74,17 +74,8 @@ Name: "{commonappdata}\FamShield\logs"; Permissions: users-modify
 ; Clean up any legacy malformed NRPT keys
 Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{FamShield-DNS-Filter}"; Flags: deletekey uninsdeletekey
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{FamShield-DNS-Filter}"; Flags: deletekey uninsdeletekey
-
-; Configure valid RFC/Win32-compliant NRPT rule for namespace '.' to FamShield local DNS Proxy (127.0.0.2:53)
-Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: multisz; ValueName: "Name"; ValueData: "."; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: string; ValueName: "GenericDNSServers"; ValueData: "127.0.0.2"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: dword; ValueName: "ConfigOptions"; ValueData: 8; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: dword; ValueName: "Version"; ValueData: 2; Flags: uninsdeletekey
-
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: multisz; ValueName: "Name"; ValueData: "."; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: string; ValueName: "GenericDNSServers"; ValueData: "127.0.0.2"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: dword; ValueName: "ConfigOptions"; ValueData: 8; Flags: uninsdeletekey
-Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"; ValueType: dword; ValueName: "Version"; ValueData: 2; Flags: uninsdeletekey
+; Note: NRPT rule {{E6B5D7A1-8843-4C49-B944-C5200E481230} is applied dynamically by famshield-service.exe
+; ONLY after the local DNS proxy (127.0.0.2:53) has bound successfully, preventing internet outage if service startup fails.
 
 ; Suppress browser DNS-over-HTTPS (DoH) bypass
 Root: HKLM; Subkey: "SOFTWARE\Policies\Google\Chrome"; ValueType: string; ValueName: "DnsOverHttpsMode"; ValueData: "off"; Flags: uninsdeletevalue
@@ -95,12 +86,7 @@ Root: HKLM; Subkey: "SOFTWARE\Policies\Microsoft\Edge"; ValueType: string; Value
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""FamShield Local Admin (LAN)"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""FamShield Local Admin (LAN)"" dir=in action=allow protocol=TCP localport=38123,18123,28123,48123 program=""{app}\famshield-service.exe"" profile=private,domain remoteip=localsubnet"; Tasks: allow_lan_admin; Flags: runhidden
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Get-NetConnectionProfile | Where-Object {{ $_.NetworkCategory -eq 'Public' }} | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue"""; Tasks: set_private_network; Flags: runhidden
-; Install and start Windows Service automatically under LocalSystem
-Filename: "{sys}\sc.exe"; Parameters: "create FamShieldService binPath= ""{app}\famshield-service.exe"" start= auto obj= LocalSystem DisplayName= ""FamShield Security Platform"""; Flags: runhidden
-Filename: "{sys}\sc.exe"; Parameters: "config FamShieldService binPath= ""{app}\famshield-service.exe"" start= auto obj= LocalSystem DisplayName= ""FamShield Security Platform"""; Flags: runhidden
-Filename: "{sys}\sc.exe"; Parameters: "description FamShieldService ""Unified parental control, NUMA DNS proxy and application filtering"""; Flags: runhidden
-Filename: "{sys}\sc.exe"; Parameters: "failure FamShieldService reset= 86400 actions= restart/2000/restart/5000/restart/10000"; Flags: runhidden
-Filename: "{sys}\sc.exe"; Parameters: "start FamShieldService"; Flags: runhidden
+; Install and start Windows Service (handled with exit-code verification in CurStepChanged ssPostInstall)
 ; Note: Active network adapters DNS redirection to 127.0.0.2:53 and NRPT policies are applied safely by famshield-service natively upon launch.
 ; Auto-launch tray agent and open local admin setup wizard in default web browser
 Filename: "{app}\famshield-session.exe"; Flags: nowait postinstall skipifsilent
@@ -113,7 +99,9 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM famshield-session.exe /T"; F
 Filename: "{sys}\sc.exe"; Parameters: "stop FamShieldService"; Flags: runhidden; RunOnceId: "StopFamShieldService"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM famshield-service.exe /T"; Flags: runhidden; RunOnceId: "KillFamShieldService"
 Filename: "{sys}\sc.exe"; Parameters: "delete FamShieldService"; Flags: runhidden; RunOnceId: "DeleteFamShieldService"
-; 3. Reset network adapters DNS back to DHCP and flush cache (using standard non-bypass PowerShell invocation)
+; 3. Remove NRPT rules and reset network adapters DNS back to DHCP and flush cache
+Filename: "{sys}\reg.exe"; Parameters: "delete ""HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"" /f"; Flags: runhidden; RunOnceId: "DelNrptPolicy"
+Filename: "{sys}\reg.exe"; Parameters: "delete ""HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{{E6B5D7A1-8843-4C49-B944-C5200E481230}"" /f"; Flags: runhidden; RunOnceId: "DelNrptSystem"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -Command ""Get-NetAdapter | Where-Object {{ $_.Status -eq 'Up' }} | ForEach-Object {{ Set-DnsClientServerAddress -InterfaceIndex $_.InterfaceIndex -ResetServerAddresses -ErrorAction SilentlyContinue }}; ipconfig /flushdns"""; Flags: runhidden; RunOnceId: "ResetDnsAddresses"
 ; 4. Remove Code Signing certificate from stores if present
 Filename: "{sys}\certutil.exe"; Parameters: "-delstore Root ""FamShield Root CA"""; Flags: runhidden; RunOnceId: "DelCertRoot"
@@ -132,6 +120,33 @@ Type: filesandordirs; Name: "{commonappdata}\FamShield"
 [Code]
 var
   ConfigPage: TInputQueryWizardPage;
+
+function IsProcessRunning(const ImageName: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'),
+          '/C tasklist /FI "IMAGENAME eq ' + ImageName + '" /NH | find /I "' + ImageName + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := (ResultCode = 0);
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if not IsAdmin then
+  begin
+    Log('ERROR: Setup was not launched with Administrator privileges.');
+    SuppressibleMsgBox(
+      'FamShield yêu cầu quyền Quản trị viên (Administrator) để dừng và cập nhật dịch vụ hệ thống (LocalSystem).' + #13#10#13#10 +
+      'Vui lòng nhấp chuột phải vào file cài đặt và chọn "Run as administrator".',
+      mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
 
 // Initialize custom wizard page for Server URL and Enrollment Code configuration
 procedure InitializeWizard;
@@ -205,6 +220,71 @@ begin
   end;
 end;
 
+procedure InstallAndStartService();
+var
+  ResultCode: Integer;
+  AppDir: String;
+  BinPathArg: String;
+  ErrMsg: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  BinPathArg := '"' + AppDir + '\famshield-service.exe"';
+
+  // 1. Create service (0 = created, 1073 = ERROR_SERVICE_EXISTS on upgrade)
+  if not Exec(ExpandConstant('{sys}\sc.exe'),
+              'create FamShieldService binPath= ' + BinPathArg + ' start= auto obj= LocalSystem DisplayName= "FamShield Security Platform"',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or ((ResultCode <> 0) and (ResultCode <> 1073)) then
+  begin
+    ErrMsg := Format('Không thể đăng ký dịch vụ FamShieldService (mã lỗi: %d). Vui lòng chạy bộ cài với quyền Administrator.', [ResultCode]);
+    Log('ERROR: ' + ErrMsg);
+    SuppressibleMsgBox(ErrMsg, mbError, MB_OK, IDOK);
+    RaiseException(ErrMsg);
+  end;
+
+  // 2. Update service configuration (important on upgrade)
+  if not Exec(ExpandConstant('{sys}\sc.exe'),
+              'config FamShieldService binPath= ' + BinPathArg + ' start= auto obj= LocalSystem DisplayName= "FamShield Security Platform"',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    ErrMsg := Format('Không thể cấu hình dịch vụ FamShieldService (mã lỗi: %d).', [ResultCode]);
+    Log('ERROR: ' + ErrMsg);
+    SuppressibleMsgBox(ErrMsg, mbError, MB_OK, IDOK);
+    RaiseException(ErrMsg);
+  end;
+
+  Exec(ExpandConstant('{sys}\sc.exe'),
+       'description FamShieldService "Unified parental control, NUMA DNS proxy and application filtering"',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'),
+       'failure FamShieldService reset= 86400 actions= restart/2000/restart/5000/restart/10000',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  // 3. Start service (0 = started, 1056 = ERROR_SERVICE_ALREADY_RUNNING)
+  if not Exec(ExpandConstant('{sys}\sc.exe'),
+              'start FamShieldService',
+              '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or ((ResultCode <> 0) and (ResultCode <> 1056)) then
+  begin
+    Exec(ExpandConstant('{sys}\reg.exe'), 'delete "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{E6B5D7A1-8843-4C49-B944-C5200E481230}" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\reg.exe'), 'delete "HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{E6B5D7A1-8843-4C49-B944-C5200E481230}" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    ErrMsg := Format('Không thể khởi động dịch vụ FamShieldService (mã lỗi: %d). Vui lòng kiểm tra quyền Administrator hoặc nhật ký hệ thống.', [ResultCode]);
+    Log('ERROR: ' + ErrMsg);
+    SuppressibleMsgBox(ErrMsg, mbError, MB_OK, IDOK);
+    RaiseException(ErrMsg);
+  end;
+
+  // 4. Verify famshield-service.exe remains running after initial startup (catch immediate crash/exit)
+  Sleep(1500);
+  if not IsProcessRunning('famshield-service.exe') then
+  begin
+    Exec(ExpandConstant('{sys}\reg.exe'), 'delete "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DnsClient\DnsPolicyConfig\{E6B5D7A1-8843-4C49-B944-C5200E481230}" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\reg.exe'), 'delete "HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{E6B5D7A1-8843-4C49-B944-C5200E481230}" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    ErrMsg := 'Dịch vụ FamShieldService đã tự thoát ngay sau khi khởi động. Vui lòng kiểm tra nhật ký tại C:\ProgramData\FamShield\logs.';
+    Log('ERROR: ' + ErrMsg);
+    SuppressibleMsgBox(ErrMsg, mbError, MB_OK, IDOK);
+    RaiseException(ErrMsg);
+  end;
+end;
+
 // Write bootstrap configuration and server_url.txt after installation files are extracted
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -242,6 +322,9 @@ begin
     // Save bootstrap.json for auto-enrollment and LAN admin bind configuration on first start
     BootstrapJson := '{"server_url":"' + ServerUrlVal + '","enrollment_code":"' + EnrollCodeVal + '","allow_lan_admin":' + AllowLanVal + '}';
     SaveStringToFile(DataDir + '\bootstrap.json', BootstrapJson, False);
+
+    // Install, configure, and start Windows Service with explicit error reporting
+    InstallAndStartService();
   end;
 end;
 
@@ -249,18 +332,52 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  WaitCount: Integer;
 begin
   Result := '';
 
-  // 1. Stop existing service (do NOT sc delete during upgrade, to avoid ERROR_SERVICE_MARKED_FOR_DELETE)
+  if not IsAdmin then
+  begin
+    Result := 'FamShield yêu cầu quyền Quản trị viên (Administrator) để dừng dịch vụ hệ thống và ghi đè tập tin.' + #13#10 +
+              'Vui lòng chạy lại bộ cài với quyền "Run as administrator".';
+    Exit;
+  end;
+
+  // 1. Terminate user session helper first so it does not auto-restart the service during upgrade
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-session.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  // 2. Stop existing service cleanly and wait for famshield-service.exe to exit (sc stop is asynchronous)
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop FamShieldService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-  // 2. Forcefully kill all lingering processes to release file locks on binaries
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-session.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-service.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  WaitCount := 0;
+  while IsProcessRunning('famshield-service.exe') and (WaitCount < 24) do
+  begin
+    Sleep(500);
+    WaitCount := WaitCount + 1;
+  end;
 
-  // Wait a moment for Windows SCM and file handles to be released completely
-  Sleep(1500);
+  // 3. Fallback: forcefully kill lingering famshield-service.exe if graceful stop timed out
+  if IsProcessRunning('famshield-service.exe') then
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM famshield-service.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    WaitCount := 0;
+    while IsProcessRunning('famshield-service.exe') and (WaitCount < 6) do
+    begin
+      Sleep(500);
+      WaitCount := WaitCount + 1;
+    end;
+  end;
+
+  // 4. Abort with an explicit error if the SYSTEM service process is still locked/running
+  if IsProcessRunning('famshield-service.exe') then
+  begin
+    Result := 'Không thể dừng dịch vụ FamShieldService (đang chạy với quyền SYSTEM).' + #13#10 +
+              'Bộ cài cần quyền Administrator để dừng dịch vụ trước khi cập nhật. Vui lòng chạy lại với quyền "Run as administrator" hoặc khởi động lại máy rồi cài đặt lại.';
+    Exit;
+  end;
+
+  // Brief settle for file handles to be fully released by Windows
+  Sleep(500);
 end;
 
 // Prompt for parent confirmation when uninstaller is launched manually

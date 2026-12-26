@@ -37,6 +37,25 @@ export const TwoFactorCard: React.FC<TwoFactorCardProps> = ({
   const [totpDisableOtp, setTotpDisableOtp] = useState('');
   const [isDisablingTotp, setIsDisablingTotp] = useState(false);
   const [totpDisableError, setTotpDisableError] = useState<string | null>(null);
+  const [isTogglingPcMode, setIsTogglingPcMode] = useState(false);
+
+  const handleToggleTotpOnlyOnPc = async () => {
+    if (!totpStatus?.enabled) return;
+    setIsTogglingPcMode(true);
+    try {
+      const next = !totpStatus.totp_only_on_pc;
+      const res = await api.setTotpPcMode(next);
+      onShowToast(res.message, 'success');
+      await onRefreshTotp();
+    } catch (e: any) {
+      onShowToast(
+        e.message || (isVi ? 'Không thể cập nhật chế độ OTP trên PC' : 'Failed to update PC OTP mode'),
+        'error'
+      );
+    } finally {
+      setIsTogglingPcMode(false);
+    }
+  };
 
   const handleStartTotpSetup = async () => {
     setIsSettingUpTotp(true);
@@ -287,6 +306,65 @@ export const TwoFactorCard: React.FC<TwoFactorCardProps> = ({
             </span>
           </div>
         </div>
+
+        {totpStatus?.enabled && (
+          <div
+            style={{
+              marginTop: 14,
+              background: 'rgba(15, 23, 42, 0.7)',
+              border: totpStatus.totp_only_on_pc
+                ? '1px solid rgba(52, 211, 153, 0.4)'
+                : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 10,
+              padding: 14,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ maxWidth: 560 }}>
+              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#f8fafc', marginBottom: 4 }}>
+                {isVi
+                  ? 'Chỉ dùng mã 1 lần trên PC (Tắt PIN tĩnh)'
+                  : 'One-Time Code Only on PC (Disable Static PIN)'}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                {isVi
+                  ? 'Chặn đăng nhập bằng Master PIN tĩnh trên máy con, bắt buộc nhập mã TOTP 6 số từ điện thoại để chống nhìn trộm.'
+                  : 'Disable static Master PIN login on this PC and require a 6-digit TOTP code to prevent shoulder-surfing.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleTotpOnlyOnPc}
+              disabled={isTogglingPcMode}
+              style={{
+                background: totpStatus.totp_only_on_pc
+                  ? 'rgba(16, 185, 129, 0.2)'
+                  : 'rgba(148, 163, 184, 0.15)',
+                color: totpStatus.totp_only_on_pc ? '#34d399' : '#e2e8f0',
+                border: totpStatus.totp_only_on_pc
+                  ? '1px solid rgba(52, 211, 153, 0.45)'
+                  : '1px solid rgba(148, 163, 184, 0.3)',
+                padding: '7px 14px',
+                borderRadius: 8,
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                cursor: isTogglingPcMode ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {totpStatus.totp_only_on_pc
+                ? isVi
+                  ? 'Đang Bật (Tắt PIN tĩnh)'
+                  : 'Enabled (PIN Disabled)'
+                : isVi
+                  ? 'Đang Tắt (Dùng PIN + OTP)'
+                  : 'Disabled (PIN + OTP)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2FA Setup Modal */}

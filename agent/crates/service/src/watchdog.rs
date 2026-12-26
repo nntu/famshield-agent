@@ -17,6 +17,7 @@ use tracing::{debug, info, warn};
 
 pub struct SystemWatchdog {
     is_updating: Arc<AtomicBool>,
+    dns_ready: Arc<AtomicBool>,
     check_interval: Duration,
     telemetry_pipeline: Option<Arc<TelemetryPipeline>>,
     dns_bind_ip: String,
@@ -26,10 +27,16 @@ impl SystemWatchdog {
     pub fn new(is_updating: Arc<AtomicBool>) -> Self {
         Self {
             is_updating,
+            dns_ready: Arc::new(AtomicBool::new(true)),
             check_interval: Duration::from_secs(3),
             telemetry_pipeline: None,
             dns_bind_ip: famshield_core::DEFAULT_DNS_BIND_IP.to_string(),
         }
+    }
+
+    pub fn with_dns_ready(mut self, dns_ready: Arc<AtomicBool>) -> Self {
+        self.dns_ready = dns_ready;
+        self
     }
 
     pub fn with_interval(mut self, interval: Duration) -> Self {
@@ -99,11 +106,15 @@ impl SystemWatchdog {
                     }
 
                     // 2. NRPT & DNS Drift Detection (Every ~9 seconds: every 3 ticks)
+                    // Only enforce NRPT redirection when the local DNS proxy is bound and ready;
+                    // otherwise leave system DNS alone so internet access is never blackholed.
                     nrpt_counter += 1;
                     if nrpt_counter >= 3 {
                         nrpt_counter = 0;
-                        if let Err(e) = NrptManager::apply_nrpt_rule(&self.dns_bind_ip) {
-                            warn!("Watchdog: NRPT rule drift detected or failed to reapply: {}", e);
+                        if self.dns_ready.load(Ordering::Relaxed) {
+                            if let Err(e) = NrptManager::apply_nrpt_rule(&self.dns_bind_ip) {
+                                warn!("Watchdog: NRPT rule drift detected or failed to reapply: {}", e);
+                            }
                         }
                     }
                 }

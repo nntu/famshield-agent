@@ -138,6 +138,47 @@ export const NetworkScheduleCard: React.FC<NetworkScheduleCardProps> = ({ lang, 
     }
   };
 
+  const todayLocalStr = (() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  })();
+
+  const activeTodayOverride =
+    config.today_override && config.today_override.date === todayLocalStr
+      ? config.today_override
+      : null;
+
+  const handleTodayOverride = async (payload: {
+    extra_quota_minutes?: number;
+    bedtime_extension_minutes?: number;
+    disable_bedtime_today?: boolean;
+    reset?: boolean;
+  }) => {
+    setSaving(true);
+    try {
+      const res = await api.saveTodayOverride(payload);
+      setConfig(res.config);
+      setRuntime(res);
+      onShowToast(
+        payload.reset
+          ? isVi
+            ? 'Đã đặt lại ngoại lệ hôm nay'
+            : 'Today-only override reset'
+          : isVi
+            ? 'Đã áp dụng ngoại lệ "Chỉ hôm nay thôi" (tự hết hạn sau 00:00)'
+            : 'Applied "Today Only" override (resets at midnight)',
+        'success'
+      );
+    } catch (e: any) {
+      onShowToast(e.message || 'Failed to save today override', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const selectMode = (mode: NetworkScheduleMode) => {
     setConfig({ ...config, mode });
     setDirty(true);
@@ -383,6 +424,90 @@ export const NetworkScheduleCard: React.FC<NetworkScheduleCardProps> = ({ lang, 
             </div>
           </div>
         )}
+
+        {/* Today Only Override ("Chỉ hôm nay thôi") */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-sky-50/80 border border-sky-200 text-xs text-sky-900">
+          <div>
+            <div className="font-semibold flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-sky-600 shrink-0" />
+              <span>
+                {isVi
+                  ? 'Chỉ hôm nay thôi (Tự đặt lại sau 00:00)'
+                  : 'Today Only Override (Auto-resets at midnight)'}
+              </span>
+            </div>
+            {activeTodayOverride && (
+              <div className="text-[11px] text-sky-700 mt-0.5">
+                {isVi ? 'Đang áp dụng: ' : 'Active today: '}
+                {activeTodayOverride.extra_quota_minutes > 0 &&
+                  `+${activeTodayOverride.extra_quota_minutes}p ${isVi ? 'hạn mức' : 'quota'} • `}
+                {activeTodayOverride.bedtime_extension_minutes > 0 &&
+                  `+${activeTodayOverride.bedtime_extension_minutes}p ${isVi ? 'nới giờ ngủ' : 'bedtime'} • `}
+                {activeTodayOverride.disable_bedtime_today &&
+                  (isVi ? 'Miễn lịch ngắt mạng hôm nay' : 'Bedtime disabled today')}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                handleTodayOverride({
+                  extra_quota_minutes: (activeTodayOverride?.extra_quota_minutes ?? 0) + 30,
+                  bedtime_extension_minutes: activeTodayOverride?.bedtime_extension_minutes ?? 0,
+                  disable_bedtime_today: activeTodayOverride?.disable_bedtime_today ?? false,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition cursor-pointer"
+            >
+              +30p {isVi ? 'hạn mức' : 'quota'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                handleTodayOverride({
+                  extra_quota_minutes: activeTodayOverride?.extra_quota_minutes ?? 0,
+                  bedtime_extension_minutes:
+                    (activeTodayOverride?.bedtime_extension_minutes ?? 0) + 30,
+                  disable_bedtime_today: activeTodayOverride?.disable_bedtime_today ?? false,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 hover:bg-sky-100 text-sky-900 text-xs font-semibold transition cursor-pointer"
+            >
+              +30p {isVi ? 'giờ ngủ' : 'bedtime'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                handleTodayOverride({
+                  extra_quota_minutes: activeTodayOverride?.extra_quota_minutes ?? 0,
+                  bedtime_extension_minutes: activeTodayOverride?.bedtime_extension_minutes ?? 0,
+                  disable_bedtime_today: !(activeTodayOverride?.disable_bedtime_today ?? false),
+                })
+              }
+              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                activeTodayOverride?.disable_bedtime_today
+                  ? 'bg-sky-600 border-sky-600 text-white'
+                  : 'bg-white border-sky-300 hover:bg-sky-100 text-sky-900'
+              }`}
+            >
+              {isVi ? 'Miễn giờ ngủ hôm nay' : 'No bedtime today'}
+            </button>
+            {activeTodayOverride && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleTodayOverride({ reset: true })}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                {isVi ? 'Đặt lại' : 'Reset'}
+              </button>
+            )}
+          </div>
+        </div>
 
         {/* 2 Mode Selector */}
         <div>

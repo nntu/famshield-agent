@@ -382,11 +382,35 @@ impl DnsProxy {
         )
     }
 
-    /// Runs the UDP DNS proxy event loop.
-    pub async fn run_udp_listener(&self) -> Result<(), DnsError> {
-        let socket = Arc::new(UdpSocket::bind(&self.bind_addr).await?);
-        info!("NUMA-style DNS proxy bound to UDP {}", self.bind_addr);
+    /// Binds the UDP DNS proxy socket with brief retries for transient port-in-use races during service upgrades.
+    pub async fn bind_udp_socket(&self) -> Result<Arc<UdpSocket>, DnsError> {
+        const MAX_ATTEMPTS: usize = 10;
+        let mut last_err = None;
+        for attempt in 1..=MAX_ATTEMPTS {
+            match UdpSocket::bind(&self.bind_addr).await {
+                Ok(socket) => {
+                    info!("NUMA-style DNS proxy bound to UDP {}", self.bind_addr);
+                    return Ok(Arc::new(socket));
+                }
+                Err(e) => {
+                    warn!(
+                        "Failed to bind DNS proxy on {} (attempt {}/{}): {}",
+                        self.bind_addr, attempt, MAX_ATTEMPTS, e
+                    );
+                    last_err = Some(e);
+                    if attempt < MAX_ATTEMPTS {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                    }
+                }
+            }
+        }
+        Err(DnsError::Io(last_err.unwrap_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::AddrInUse, "failed to bind UDP DNS socket")
+        })))
+    }
 
+    /// Runs the UDP DNS proxy event loop on an already-bound socket.
+    pub async fn serve_udp_socket(&self, socket: Arc<UdpSocket>) -> Result<(), DnsError> {
         let mut buf = [0u8; 4096];
 
         loop {
@@ -442,6 +466,12 @@ impl DnsProxy {
                 .await;
             });
         }
+    }
+
+    /// Runs the UDP DNS proxy event loop.
+    pub async fn run_udp_listener(&self) -> Result<(), DnsError> {
+        let socket = self.bind_udp_socket().await?;
+        self.serve_udp_socket(socket).await
     }
 
     async fn forward_with_pool(

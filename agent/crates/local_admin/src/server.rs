@@ -140,6 +140,8 @@ impl LocalAdminServer {
             .route("/assets/{*path}", get(handle_assets))
             .route("/api/auth/login", post(handle_login))
             .route("/api/auth/login/totp", post(handle_login_totp))
+            .route("/api/auth/login/totp-only", post(handle_login_totp_only))
+            .route("/api/auth/mode", get(handle_get_auth_mode))
             .route(
                 "/api/auth/recovery/challenge",
                 get(handle_get_recovery_challenge),
@@ -148,6 +150,7 @@ impl LocalAdminServer {
             .route("/api/auth/logout", post(handle_logout))
             .route("/api/auth/verify", get(handle_verify))
             .route("/api/auth/totp/status", get(handle_get_totp_status))
+            .route("/api/auth/totp/pc-mode", post(handle_set_totp_pc_mode))
             .route("/api/auth/totp/setup", post(handle_setup_totp))
             .route("/api/auth/totp/confirm", post(handle_confirm_totp))
             .route("/api/auth/totp/disable", post(handle_disable_totp))
@@ -169,6 +172,10 @@ impl LocalAdminServer {
                 get(handle_list_rules).post(handle_create_rule),
             )
             .route("/api/rules/bulk", post(handle_bulk_create_rules))
+            .route(
+                "/api/rules/services",
+                get(handle_get_blocked_services).post(handle_set_blocked_services),
+            )
             .route("/api/rules/sync-to-cloud", post(handle_sync_rules_to_cloud))
             .route(
                 "/api/rules/pull-from-cloud",
@@ -284,6 +291,10 @@ impl LocalAdminServer {
             .route(
                 "/api/network/schedule/override",
                 post(handle_set_network_schedule_override),
+            )
+            .route(
+                "/api/network/schedule/today-override",
+                get(handle_get_today_override).post(handle_set_today_override),
             )
             .route("/api/dns/cache/flush", post(handle_flush_dns_cache))
             .route("/api/system/info", get(handle_get_system_info))
@@ -488,6 +499,59 @@ const DEFAULT_GAMING_SEEDS: &[&str] = &[
     "garena.vn",
 ];
 
+pub(crate) const BLOCKED_SERVICE_CATALOG: &[(&str, &str, &[&str])] = &[
+    (
+        "tiktok",
+        "TikTok",
+        &[
+            "tiktok.com",
+            "tiktokcdn.com",
+            "tiktokv.com",
+            "musical.ly",
+            "byteoversea.com",
+        ],
+    ),
+    (
+        "roblox",
+        "Roblox",
+        &["roblox.com", "rbxcdn.com", "robloxlabs.com"],
+    ),
+    (
+        "discord",
+        "Discord",
+        &["discord.com", "discordapp.com", "discord.gg", "discordapp.net"],
+    ),
+    (
+        "steam",
+        "Steam",
+        &[
+            "steampowered.com",
+            "steamcommunity.com",
+            "steamstatic.com",
+            "steamcontent.com",
+        ],
+    ),
+    ("twitch", "Twitch", &["twitch.tv", "ttvnw.net", "jtvnw.net"]),
+    (
+        "facebook",
+        "Facebook",
+        &["facebook.com", "fb.com", "fbcdn.net", "messenger.com"],
+    ),
+    (
+        "ai_chat",
+        "AI Chat",
+        &[
+            "chatgpt.com",
+            "openai.com",
+            "claude.ai",
+            "gemini.google.com",
+            "perplexity.ai",
+            "character.ai",
+            "poe.com",
+        ],
+    ),
+];
+
 pub(crate) fn sync_dns_blocklist(state: &ServerState) {
     if let Some(blocklist) = &state.dns_blocklist {
         blocklist.set_monitor_mode(state.service.is_monitor_mode());
@@ -629,6 +693,22 @@ pub(crate) fn sync_dns_blocklist(state: &ServerState) {
                     for d_val in domains {
                         if let Some(d) = d_val.as_str() {
                             allowed_domains.push(d.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Merge one-tap blocked_services presets
+        if let Ok(Some(raw_services)) = state.service.storage().get_meta("blocked_services") {
+            if let Ok(service_ids) = serde_json::from_str::<Vec<String>>(&raw_services) {
+                for sid in service_ids {
+                    if let Some((_, _, domains)) = BLOCKED_SERVICE_CATALOG
+                        .iter()
+                        .find(|(id, _, _)| id.eq_ignore_ascii_case(sid.trim()))
+                    {
+                        for d in *domains {
+                            custom_rules.push((*d).to_string());
                         }
                     }
                 }

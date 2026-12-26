@@ -133,6 +133,37 @@ export const api = {
     }
   },
 
+  async getAuthMode(): Promise<import('./types').AuthModeResponse> {
+    try {
+      const res = await fetch('/api/auth/mode');
+      if (res.ok) return await res.json();
+    } catch {}
+    return { totp_enabled: false, totp_only_on_pc: false };
+  },
+
+  async loginTotpOnly(code: string): Promise<LoginResponse> {
+    try {
+      const res = await fetch('/api/auth/login/totp-only', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+
+      const data: LoginResponse = await res.json();
+      if (res.ok && data.success && data.token) {
+        setSessionToken(data.token);
+        return data;
+      }
+      return { success: false, error: data.error || 'Mã OTP không chính xác' };
+    } catch {
+      return {
+        success: false,
+        error:
+          'Không thể kết nối tới FamShield Service (Failed to fetch). Vui lòng kiểm tra dịch vụ FamShieldService đang chạy hoặc tải lại trang.',
+      };
+    }
+  },
+
   async loginTotp(tempAuthToken: string, code: string): Promise<LoginResponse> {
     try {
       const res = await fetch('/api/auth/login/totp', {
@@ -708,6 +739,18 @@ export const api = {
     return apiRequest<TotpStatusResponse>('/api/auth/totp/status');
   },
 
+  async setTotpPcMode(totpOnlyOnPc: boolean): Promise<{
+    success: boolean;
+    totp_only_on_pc: boolean;
+    message: string;
+  }> {
+    return apiRequest('/api/auth/totp/pc-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ totp_only_on_pc: totpOnlyOnPc }),
+    });
+  },
+
   async setupTotp(): Promise<TotpSetupResponse> {
     return apiRequest<TotpSetupResponse>('/api/auth/totp/setup', {
       method: 'POST',
@@ -811,6 +854,36 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ minutes }),
+    });
+  },
+
+  async getBlockedServices(): Promise<{
+    blocked_services: string[];
+    catalog: { id: string; label: string; domains: string[] }[];
+  }> {
+    return apiRequest('/api/rules/services');
+  },
+
+  async setBlockedServices(
+    blockedServices: string[]
+  ): Promise<{ success: boolean; blocked_services: string[] }> {
+    return apiRequest('/api/rules/services', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocked_services: blockedServices }),
+    });
+  },
+
+  async saveTodayOverride(payload: {
+    extra_quota_minutes?: number;
+    bedtime_extension_minutes?: number;
+    disable_bedtime_today?: boolean;
+    reset?: boolean;
+  }): Promise<import('./types').NetworkScheduleResponse> {
+    return apiRequest('/api/network/schedule/today-override', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
   },
 };

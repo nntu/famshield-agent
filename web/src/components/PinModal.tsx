@@ -16,9 +16,10 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
   const t = translations[lang];
   const isVi = lang === 'vi';
 
-  // Step: 'pin' | 'totp' | 'recovery'
-  const [step, setStep] = useState<'pin' | 'totp' | 'recovery'>('pin');
+  // Step: 'pin' | 'totp' | 'totp_only' | 'recovery'
+  const [step, setStep] = useState<'pin' | 'totp' | 'totp_only' | 'recovery'>('pin');
   const [tempAuthToken, setTempAuthToken] = useState<string>('');
+  const [totpOnlyMode, setTotpOnlyMode] = useState<boolean>(false);
 
   // PIN State
   const [pin, setPin] = useState<string[]>(['', '', '', '', '', '']);
@@ -41,6 +42,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
   useEffect(() => {
     if (!isOpen) {
       setStep('pin');
+      setTotpOnlyMode(false);
       setPin(['', '', '', '', '', '']);
       setOtpCode('');
       setResponseCode('');
@@ -49,6 +51,14 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
       setError('');
       return;
     }
+
+    let cancelled = false;
+    api.getAuthMode().then((mode) => {
+      if (!cancelled && mode.totp_enabled && mode.totp_only_on_pc) {
+        setTotpOnlyMode(true);
+        setStep('totp_only');
+      }
+    });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (step === 'pin') {
@@ -59,7 +69,7 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
         } else if (e.key === 'Escape' || e.key.toLowerCase() === 'c') {
           handleClear();
         }
-      } else if (step === 'totp') {
+      } else if (step === 'totp' || step === 'totp_only') {
         if (e.key === 'Enter') {
           if (otpCode.trim().length >= 6) {
             submitTotp(otpCode.trim());
@@ -69,7 +79,10 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, pin, step, otpCode]);
 
   useEffect(() => {
@@ -162,12 +175,16 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
   };
 
   const submitTotp = async (code: string) => {
-    if (!code.trim() || !tempAuthToken) return;
+    if (!code.trim()) return;
+    if (step === 'totp' && !tempAuthToken) return;
     setIsSubmitting(true);
     setError('');
 
     try {
-      const res = await api.loginTotp(tempAuthToken, code.trim());
+      const res =
+        step === 'totp_only'
+          ? await api.loginTotpOnly(code.trim())
+          : await api.loginTotp(tempAuthToken, code.trim());
       if (res.success) {
         onSuccess();
       } else {
@@ -502,15 +519,25 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
             </div>
 
             <h2 id="pin-modal-title" className="text-xl font-bold text-slate-900 mb-1">
-              {isVi ? 'Xác Thực 2 Lớp (2FA)' : 'Two-Factor Authentication'}
+              {step === 'totp_only'
+                ? isVi
+                  ? 'Chỉ Dùng Mã 1 Lần (TOTP)'
+                  : 'One-Time Code Only (TOTP)'
+                : isVi
+                  ? 'Xác Thực 2 Lớp (2FA)'
+                  : 'Two-Factor Authentication'}
             </h2>
             <p
               id="pin-modal-description"
               className="text-sm text-slate-500 mb-6 font-medium leading-relaxed"
             >
-              {isVi
-                ? 'Nhập mã 6 chữ số từ ứng dụng Authenticator hoặc một mã dự phòng khẩn cấp.'
-                : 'Enter the 6-digit code from your Authenticator app or an emergency backup code.'}
+              {step === 'totp_only'
+                ? isVi
+                  ? 'PIN tĩnh trên máy con đã tắt. Nhập mã OTP 6 số từ ứng dụng Authenticator hoặc mã dự phòng để mở khóa.'
+                  : 'Static PIN on PC is disabled. Enter the 6-digit TOTP code or an emergency backup code.'
+                : isVi
+                  ? 'Nhập mã 6 chữ số từ ứng dụng Authenticator hoặc một mã dự phòng khẩn cấp.'
+                  : 'Enter the 6-digit code from your Authenticator app or an emergency backup code.'}
             </p>
 
             <form
@@ -556,18 +583,20 @@ export const PinModal: React.FC<PinModalProps> = ({ isOpen, lang, onSuccess, app
               </div>
 
               <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('pin');
-                    setPin(['', '', '', '', '', '']);
-                    setError('');
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl p-3 text-slate-700 text-sm font-semibold cursor-pointer transition-colors"
-                >
-                  <ArrowLeft size={16} />
-                  {isVi ? 'Quay lại PIN' : 'Back to PIN'}
-                </button>
+                {!totpOnlyMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('pin');
+                      setPin(['', '', '', '', '', '']);
+                      setError('');
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl p-3 text-slate-700 text-sm font-semibold cursor-pointer transition-colors"
+                  >
+                    <ArrowLeft size={16} />
+                    {isVi ? 'Quay lại PIN' : 'Back to PIN'}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={isSubmitting || !otpCode.trim()}

@@ -50,6 +50,74 @@ async fn clear_auth_failures(state: &ServerState, ip: IpAddr) {
     state.login_rate_limits.lock().await.remove(&ip);
 }
 
+fn is_totp_only_on_pc(state: &ServerState) -> bool {
+    state
+        .service
+        .storage()
+        .get_meta("totp_only_on_pc")
+        .ok()
+        .flatten()
+        .map(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+        .unwrap_or(false)
+}
+
+fn verify_totp_or_backup(
+    state: &ServerState,
+    totp_cfg: &famshield_storage::ParentTotpConfigRecord,
+    raw_code: &str,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    let trimmed_code = raw_code.trim();
+    if trimmed_code.len() == 6 && trimmed_code.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(unprotected) =
+            crate::secret_protection::unprotect_secret(&totp_cfg.encrypted_secret)
+        {
+            let computer_name = famshield_windows::get_computer_name();
+            let account_name = format!("Parent ({})", computer_name);
+            if let Ok(true) = crate::totp::TotpManager::verify_code(
+                &unprotected.plaintext,
+                &account_name,
+                trimmed_code,
+            ) {
+                let mut updated_cfg = totp_cfg.clone();
+                updated_cfg.last_verified_at = Some(now);
+                let _ = state.service.storage().set_parent_totp_config(&updated_cfg);
+                return true;
+            }
+        }
+    }
+
+    let code_hash = crate::totp::TotpManager::hash_backup_code(trimmed_code);
+    if let Ok(true) = state
+        .service
+        .storage()
+        .verify_and_consume_backup_code(&code_hash)
+    {
+        tracing::info!("Parent logged in using a single-use emergency backup code");
+        return true;
+    }
+
+    false
+}
+
+pub(crate) async fn handle_get_auth_mode(
+    State(state): State<ServerState>,
+) -> Json<serde_json::Value> {
+    let totp_enabled = state
+        .service
+        .storage()
+        .get_parent_totp_config()
+        .ok()
+        .flatten()
+        .map(|c| c.enabled)
+        .unwrap_or(false);
+    let totp_only_on_pc = totp_enabled && is_totp_only_on_pc(&state);
+    Json(serde_json::json!({
+        "totp_enabled": totp_enabled,
+        "totp_only_on_pc": totp_only_on_pc,
+    }))
+}
+
 pub(crate) async fn handle_login(
     State(state): State<ServerState>,
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -73,6 +141,35 @@ pub(crate) async fn handle_login(
             }),
         )
             .into_response();
+    }
+
+    if is_totp_only_on_pc(&state) {
+        let totp_enabled = state
+            .service
+            .storage()
+            .get_parent_totp_config()
+            .ok()
+            .flatten()
+            .map(|c| c.enabled)
+            .unwrap_or(false);
+        if totp_enabled {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(LoginResponse {
+                    success: false,
+                    token: None,
+                    expires_at: None,
+                    requires_totp: Some(true),
+                    temp_auth_token: None,
+                    message: None,
+                    error: Some(
+                        "Chế độ chỉ dùng mã OTP 1 lần đang bật. Vui lòng đăng nhập bằng mã Authenticator hoặc mã dự phòng."
+                            .to_string(),
+                    ),
+                }),
+            )
+                .into_response();
+        }
     }
 
     match state.service.authenticate_storage(&req.pin) {
@@ -318,55 +415,7 @@ pub(crate) async fn handle_login_totp(
         }
     };
 
-    let trimmed_code = req.code.trim();
-
-    let mut verified = false;
-
-    // Check if 6-digit TOTP code
-
-    if trimmed_code.len() == 6 && trimmed_code.chars().all(|c| c.is_ascii_digit()) {
-        if let Ok(unprotected) =
-            crate::secret_protection::unprotect_secret(&totp_cfg.encrypted_secret)
-        {
-            let computer_name = famshield_windows::get_computer_name();
-
-            let account_name = format!("Parent ({})", computer_name);
-
-            if let Ok(ok) = crate::totp::TotpManager::verify_code(
-                &unprotected.plaintext,
-                &account_name,
-                trimmed_code,
-            ) {
-                if ok {
-                    verified = true;
-
-                    let mut updated_cfg = totp_cfg.clone();
-
-                    updated_cfg.last_verified_at = Some(now);
-
-                    let _ = state.service.storage().set_parent_totp_config(&updated_cfg);
-                }
-            }
-        }
-    }
-
-    // If not verified via 6-digit code, check emergency backup code
-
-    if !verified {
-        let code_hash = crate::totp::TotpManager::hash_backup_code(trimmed_code);
-
-        if let Ok(consumed) = state
-            .service
-            .storage()
-            .verify_and_consume_backup_code(&code_hash)
-        {
-            if consumed {
-                verified = true;
-
-                tracing::info!("Parent logged in using a single-use emergency backup code");
-            }
-        }
-    }
+    let verified = verify_totp_or_backup(&state, &totp_cfg, &req.code, now);
 
     if !verified {
         record_auth_failure(&state, ip).await;
@@ -434,6 +483,111 @@ pub(crate) async fn handle_login_totp(
     (StatusCode::OK, [(header::SET_COOKIE, cookie_val)], body).into_response()
 }
 
+pub(crate) async fn handle_login_totp_only(
+    State(state): State<ServerState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Json(req): Json<TotpOnlyLoginRequest>,
+) -> impl IntoResponse {
+    let ip = client_ip(connect_info);
+    if let Some(retry_secs) = check_ip_rate_limit(&state, ip).await {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(LoginResponse {
+                success: false,
+                token: None,
+                expires_at: None,
+                requires_totp: Some(true),
+                temp_auth_token: None,
+                message: None,
+                error: Some(format!(
+                    "Quá nhiều lần thử OTP sai. Vui lòng thử lại sau {} giây.",
+                    retry_secs
+                )),
+            }),
+        )
+            .into_response();
+    }
+
+    if !is_totp_only_on_pc(&state) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(LoginResponse {
+                success: false,
+                token: None,
+                expires_at: None,
+                requires_totp: None,
+                temp_auth_token: None,
+                message: None,
+                error: Some("Chế độ chỉ dùng mã OTP 1 lần chưa được bật".to_string()),
+            }),
+        )
+            .into_response();
+    }
+
+    let totp_cfg = match state.service.storage().get_parent_totp_config() {
+        Ok(Some(cfg)) if cfg.enabled => cfg,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(LoginResponse {
+                    success: false,
+                    token: None,
+                    expires_at: None,
+                    requires_totp: None,
+                    temp_auth_token: None,
+                    message: None,
+                    error: Some("Xác thực 2FA chưa được cấu hình hoặc đã bị tắt".to_string()),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    let now = Utc::now();
+    if !verify_totp_or_backup(&state, &totp_cfg, &req.code, now) {
+        record_auth_failure(&state, ip).await;
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(LoginResponse {
+                success: false,
+                token: None,
+                expires_at: None,
+                requires_totp: Some(true),
+                temp_auth_token: None,
+                message: None,
+                error: Some("Mã OTP 6 số hoặc mã dự phòng không chính xác".to_string()),
+            }),
+        )
+            .into_response();
+    }
+
+    clear_auth_failures(&state, ip).await;
+    let token = generate_token();
+    let expires_at = now + Duration::hours(1);
+    state
+        .sessions
+        .lock()
+        .await
+        .insert(token.clone(), expires_at);
+
+    let cookie_val = format!(
+        "famshield_session={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600",
+        token
+    );
+
+    let body = Json(LoginResponse {
+        success: true,
+        token: Some(token),
+        expires_at: Some(expires_at),
+        requires_totp: Some(false),
+        temp_auth_token: None,
+        message: Some("Đăng nhập bằng mã OTP 1 lần thành công".to_string()),
+        error: None,
+    });
+
+    (StatusCode::OK, [(header::SET_COOKIE, cookie_val)], body).into_response()
+}
+
 pub(crate) async fn handle_get_totp_status(
     State(state): State<ServerState>,
 
@@ -470,6 +624,8 @@ pub(crate) async fn handle_get_totp_status(
         None => (false, None, None),
     };
 
+    let totp_only_on_pc = enabled && is_totp_only_on_pc(&state);
+
     Ok(Json(serde_json::json!({
 
         "enabled": enabled,
@@ -480,6 +636,65 @@ pub(crate) async fn handle_get_totp_status(
 
         "unused_backup_codes": unused_backup_codes,
 
+        "totp_only_on_pc": totp_only_on_pc,
+
+    })))
+}
+
+pub(crate) async fn handle_set_totp_pc_mode(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(req): Json<SetTotpPcModeRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Unauthorized" })),
+        ));
+    }
+
+    if req.totp_only_on_pc {
+        let totp_enabled = state
+            .service
+            .storage()
+            .get_parent_totp_config()
+            .ok()
+            .flatten()
+            .map(|c| c.enabled)
+            .unwrap_or(false);
+        if !totp_enabled {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Cần kích hoạt 2FA Authenticator trước khi tắt PIN tĩnh trên PC"
+                })),
+            ));
+        }
+    }
+
+    state
+        .service
+        .storage()
+        .set_meta(
+            "totp_only_on_pc",
+            if req.totp_only_on_pc { "true" } else { "false" },
+        )
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("Lỗi lưu cấu hình: {}", e) })),
+            )
+        })?;
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "totp_only_on_pc": req.totp_only_on_pc,
+        "message": if req.totp_only_on_pc {
+            "Đã bật chế độ chỉ dùng mã OTP 1 lần trên PC (tắt PIN tĩnh)"
+        } else {
+            "Đã cho phép đăng nhập lại bằng Master PIN + OTP"
+        }
     })))
 }
 
@@ -748,6 +963,7 @@ pub(crate) async fn handle_disable_totp(
             Json(serde_json::json!({ "error": format!("Lỗi tắt 2FA: {}", e) })),
         ));
     }
+    let _ = state.service.storage().set_meta("totp_only_on_pc", "false");
 
     Ok(Json(serde_json::json!({
 

@@ -32,11 +32,20 @@ pub struct LoginResponse {
 }
 
 #[derive(Deserialize)]
-
 pub struct TotpLoginRequest {
     pub temp_auth_token: String,
 
     pub code: String,
+}
+
+#[derive(Deserialize)]
+pub struct TotpOnlyLoginRequest {
+    pub code: String,
+}
+
+#[derive(Deserialize)]
+pub struct SetTotpPcModeRequest {
+    pub totp_only_on_pc: bool,
 }
 
 #[derive(Deserialize)]

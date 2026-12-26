@@ -596,3 +596,95 @@ pub(crate) async fn handle_sync_rules_to_cloud(
         }
     }
 }
+
+#[derive(Deserialize)]
+pub(crate) struct SetBlockedServicesRequest {
+    pub blocked_services: Vec<String>,
+}
+
+pub(crate) async fn handle_get_blocked_services(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let blocked_services: Vec<String> = state
+        .service
+        .storage()
+        .get_meta("blocked_services")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+
+    let catalog: Vec<serde_json::Value> = crate::server::BLOCKED_SERVICE_CATALOG
+        .iter()
+        .map(|(id, label, domains)| {
+            serde_json::json!({
+                "id": id,
+                "label": label,
+                "domains": domains,
+            })
+        })
+        .collect();
+
+    Ok(Json(serde_json::json!({
+        "blocked_services": blocked_services,
+        "catalog": catalog,
+    })))
+}
+
+pub(crate) async fn handle_set_blocked_services(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Query(query): Query<QueryParams>,
+    Json(req): Json<SetBlockedServicesRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !check_auth(&state, &headers, query.token.as_deref()).await {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Unauthorized" })),
+        ));
+    }
+
+    let mut normalized: Vec<String> = Vec::new();
+    for raw in req.blocked_services {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        if crate::server::BLOCKED_SERVICE_CATALOG
+            .iter()
+            .any(|(id, _, _)| *id == trimmed)
+            && !normalized.contains(&trimmed)
+        {
+            normalized.push(trimmed);
+        }
+    }
+
+    let serialized = serde_json::to_string(&normalized).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Lỗi tuần tự hóa: {}", e) })),
+        )
+    })?;
+
+    state
+        .service
+        .storage()
+        .set_meta("blocked_services", &serialized)
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("Lỗi lưu cấu hình: {}", e) })),
+            )
+        })?;
+
+    sync_dns_blocklist(&state);
+    info!("Updated blocked_services: {:?}", normalized);
+
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "blocked_services": normalized,
+    })))
+}

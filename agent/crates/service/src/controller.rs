@@ -462,26 +462,22 @@ impl ServiceController {
             upstreams
         );
 
-        // 1. Initialize Dynamic WFP Session Guard & enforce Port 53 DNS redirection
+        // 1. Initialize Dynamic WFP Session Guard (VPN bypass block armed immediately;
+        //    Port 53 external DNS block is armed only after DnsProxy binds 127.0.0.2:53).
+        let mut upstream_ips: Vec<std::net::Ipv4Addr> = Vec::new();
+        for u in &upstreams {
+            if let Ok(std::net::SocketAddr::V4(v4)) = u.parse::<std::net::SocketAddr>() {
+                if !upstream_ips.contains(v4.ip()) {
+                    upstream_ips.push(*v4.ip());
+                }
+            }
+        }
+
         let wfp_guard: Arc<std::sync::Mutex<Option<WfpSessionGuard>>> =
             Arc::new(std::sync::Mutex::new(
                 match WfpSessionGuard::open_dynamic("FamShieldServiceSession") {
                     Ok(mut g) => {
                         info!("Dynamic WFP User-Mode protection armed");
-                        let mut upstream_ips: Vec<std::net::Ipv4Addr> = Vec::new();
-                        for u in &upstreams {
-                            if let Ok(std::net::SocketAddr::V4(v4)) =
-                                u.parse::<std::net::SocketAddr>()
-                            {
-                                if !upstream_ips.contains(v4.ip()) {
-                                    upstream_ips.push(*v4.ip());
-                                }
-                            }
-                        }
-
-                        if let Err(e) = g.block_external_dns(&upstream_ips) {
-                            tracing::warn!("Failed to install WFP Port 53 block filters: {}", e);
-                        }
                         if let Err(e) = g.block_bypass_vpn_ports() {
                             tracing::warn!(
                                 "Failed to install WFP anti-bypass VPN port filters: {}",
@@ -680,12 +676,8 @@ impl ServiceController {
             }
         });
 
-        // Apply NRPT rule to route root namespace '.' to FamShield local DNS proxy
-        if let Err(e) = famshield_windows::NrptManager::apply_nrpt_rule(&self.config.dns_bind_ip) {
-            tracing::warn!("Failed to apply NRPT DNS rule: {}", e);
-        }
-
-        // 2. Start DNS proxy listener with real-time query logging
+        // 2. Bind DNS proxy listener BEFORE applying NRPT / WFP Port 53 rules
+        //    so we never redirect system DNS to 127.0.0.2:53 unless the proxy is actually listening.
         let (dns_log_tx, mut dns_log_rx) =
             tokio::sync::mpsc::unbounded_channel::<famshield_dns::DnsLogEntry>();
 
@@ -699,6 +691,45 @@ impl ServiceController {
         .with_kill_switch(dns_kill_switch)
         .with_kill_switch_bypass_domains(dns_bypass_domains)
         .with_log_sender(dns_log_tx);
+
+        let dns_ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dns_socket = match dns_proxy.bind_udp_socket().await {
+            Ok(sock) => {
+                if let Ok(mut guard_opt) = wfp_guard.lock() {
+                    if let Some(guard) = guard_opt.as_mut() {
+                        if let Err(e) = guard.block_external_dns(&upstream_ips) {
+                            tracing::warn!("Failed to install WFP Port 53 block filters: {}", e);
+                        }
+                    }
+                }
+                if let Err(e) =
+                    famshield_windows::NrptManager::apply_nrpt_rule(&self.config.dns_bind_ip)
+                {
+                    tracing::warn!("Failed to apply NRPT DNS rule: {}", e);
+                }
+                dns_ready.store(true, std::sync::atomic::Ordering::Relaxed);
+                Some(sock)
+            }
+            Err(e) => {
+                tracing::error!(
+                    "CRITICAL: DNS proxy failed to bind {}: {}. Restoring system DNS to prevent internet outage.",
+                    self.config.dns_bind_addr(),
+                    e
+                );
+                let _ = self.storage.record_error_log(
+                    "dns_proxy",
+                    "CRITICAL",
+                    &format!(
+                        "DNS proxy failed to bind {}: {}",
+                        self.config.dns_bind_addr(),
+                        e
+                    ),
+                    None,
+                );
+                let _ = famshield_windows::NrptManager::remove_nrpt_rule();
+                None
+            }
+        };
 
         let dns_storage = self.storage.clone();
         let dns_telemetry = self.telemetry_pipeline.clone();
@@ -858,6 +889,7 @@ impl ServiceController {
 
         // 6. Start Anti-Tampering & Self-Healing Watchdog (Session 0 auto-respawn + NRPT drift lock)
         let watchdog = crate::watchdog::SystemWatchdog::new(self.is_updating.clone())
+            .with_dns_ready(dns_ready.clone())
             .with_telemetry(self.telemetry_pipeline.clone())
             .with_dns_bind_ip(self.config.dns_bind_ip.clone());
         let watchdog_shutdown_rx = shutdown_rx.resubscribe();
@@ -938,9 +970,22 @@ impl ServiceController {
         let mut proc_interval = tokio::time::interval(std::time::Duration::from_secs(5));
         let mut err_interval = tokio::time::interval(std::time::Duration::from_secs(15));
 
+        let dns_fut = async {
+            if let Some(sock) = dns_socket {
+                dns_proxy.serve_udp_socket(sock).await
+            } else {
+                std::future::pending::<Result<(), famshield_dns::DnsError>>().await
+            }
+        };
+
         tokio::select! {
-            _ = dns_proxy.run_udp_listener() => {
-                info!("DNS proxy listener ended");
+            res = dns_fut => {
+                dns_ready.store(false, std::sync::atomic::Ordering::Relaxed);
+                match res {
+                    Ok(()) => info!("DNS proxy listener ended"),
+                    Err(e) => tracing::error!("DNS proxy listener exited with error: {}", e),
+                }
+                let _ = famshield_windows::NrptManager::remove_nrpt_rule();
             }
             _ = async {
                 loop {
@@ -1017,6 +1062,7 @@ impl ServiceController {
                 }
             } => {}
             _ = shutdown_rx.recv() => {
+                dns_ready.store(false, std::sync::atomic::Ordering::Relaxed);
                 info!("Shutdown signal received, gracefully terminating FamShield service");
                 let _ = famshield_windows::NrptManager::remove_nrpt_rule();
                 let _ = std::fs::remove_file(app_data.join("service_active.lock"));

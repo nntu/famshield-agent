@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useState } from 'react';
 import {
   Search,
   Globe,
@@ -10,7 +11,9 @@ import {
   ChevronRight,
   ShieldAlert,
   ShieldCheck,
+  Zap,
 } from 'lucide-react';
+import { api } from '../../api';
 import type { CloudPolicyData, ResolvePolicyResult } from '../../types';
 import { STANDARD_CATEGORIES } from './rulesTypes';
 
@@ -47,6 +50,36 @@ export const CategoriesSubTab: React.FC<CategoriesSubTabProps> = ({
   onOpenCategoryDetail,
   onToggleCategoryBlock,
 }) => {
+  const [blockedServices, setBlockedServices] = useState<string[]>([]);
+  const [serviceCatalog, setServiceCatalog] = useState<
+    { id: string; label: string; domains: string[] }[]
+  >([]);
+  const [savingServiceId, setSavingServiceId] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getBlockedServices()
+      .then((res) => {
+        setBlockedServices(res.blocked_services || []);
+        setServiceCatalog(res.catalog || []);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleService = async (serviceId: string) => {
+    const exists = blockedServices.includes(serviceId);
+    const next = exists
+      ? blockedServices.filter((id) => id !== serviceId)
+      : [...blockedServices, serviceId];
+    setSavingServiceId(serviceId);
+    try {
+      const res = await api.setBlockedServices(next);
+      setBlockedServices(res.blocked_services || next);
+    } finally {
+      setSavingServiceId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Status Badges */}
@@ -93,6 +126,54 @@ export const CategoriesSubTab: React.FC<CategoriesSubTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ONE-TAP BLOCKED SERVICES */}
+      {serviceCatalog.length > 0 && (
+        <div className="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-600" />
+              <h3 className="text-sm font-bold text-slate-900">
+                {isVi
+                  ? 'Chặn Nhanh 1 Chạm Theo Dịch Vụ (blockedServices)'
+                  : 'One-Tap Service Blocking'}
+              </h3>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              {blockedServices.length} / {serviceCatalog.length}{' '}
+              {isVi ? 'dịch vụ đang chặn' : 'services blocked'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {serviceCatalog.map((svc) => {
+              const isBlocked = blockedServices.includes(svc.id);
+              const isBusy = savingServiceId === svc.id;
+              return (
+                <button
+                  key={svc.id}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => handleToggleService(svc.id)}
+                  title={svc.domains.join(', ')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    isBlocked
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-2xs'
+                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  {isBlocked ? (
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <span>{svc.label}</span>
+                  <span className="text-[10px] opacity-75">({svc.domains.length})</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* DOMAIN POLICY INSPECTOR / SMART LOOKUP */}
       <div className="rounded-2xl bg-gradient-to-br from-sky-50/70 via-indigo-50/40 to-white border border-sky-200/80 p-5 sm:p-6 shadow-xs space-y-4">
